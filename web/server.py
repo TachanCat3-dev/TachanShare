@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.request
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+CFG_PATH = os.environ.get("SHARE_CONFIG", "/opt/livekit/web/config.json")
+with open(CFG_PATH, "r", encoding="utf-8") as f:
+    CFG = json.load(f)
+
+ROOM_PASSWORD = CFG["room_password"]
+DEFAULT_NODE = CFG.get("default_node", "kr")
+NODES = CFG.get("nodes") or {
+    "kr": {
+        "label": "首尔",
+        "short_label": "首尔",
+        "ws_url": CFG["ws_url"],
+        "api_key": CFG["api_key"],
+        "api_secret": CFG["api_secret"],
+        "max_bitrate": 10_000_000,
+        "note": "",
+    }
+}
+
+FAIL_WINDOW = 300
+MAX_FAILS = 12
+fail_log = defaultdict(list)
+
+_rooms_cache_lock = threading.Lock()
+_rooms_cache = {"ts": 0.0, "data": {}}
+ROOMS_CACHE_TTL = 1.8
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def make_livekit_jwt(
+    api_key: str,
+    api_secret: str,
+    identity: str,
+    name: str,
+    room: str,
+    ttl: int = 21600,
+    metadata: str = "",
+    can_subscribe: bool = True,
+) -> str:
+    now = int(time.time())
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "iss": api_key,
+        "sub": identity,
+        "name": name,
+        "nbf": now - 5,
+        "exp": now + ttl,
+        "jti": secrets.token_hex(8),
+        "video": {
+            "roomJoin": True,
+            "room": room,
+            "canPublish": True,
+            "canSubscribe": can_subscribe,
+            "canPublishData": True,
+        },
+    }
+    if metadata:
+        payload["metadata"] = metadata
+    h_b64 = b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    p_b64 = b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{h_b64}.{p_b64}".encode("ascii")
+    sig = hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{h_b64}.{p_b64}.{b64url(sig)}"
+
+
+def make_admin_jwt(api_key: str, api_secret: str) -> str:
+    now = int(time.time())
+    header = {"alg": "HS256", "typ": "JWT"}
+    payload = {
+        "iss": api_key,
+        "sub": "room-locator",
+        "nbf": now - 5,
+        "exp": now + 60,
+        "video": {"roomList": True, "roomAdmin": True},
+    }
+    h_b64 = b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+    p_b64 = b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{h_b64}.{p_b64}".encode("ascii")
+    sig = hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{h_b64}.{p_b64}.{b64url(sig)}"
+
+
+def _node_http_url(nid: str, info: dict) -> str:
+    if info.get("http_url"):
+        return info["http_url"].rstrip("/")
+    ws = info.get("ws_url", "")
+    if nid == DEFAULT_NODE or "127.0.0.1" in ws:
+        return "http://127.0.0.1:7880"
+    return ws.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
+
+
+def _query_one_node(nid: str, info: dict) -> dict:
+    url = f"{_node_http_url(nid, info)}/twirp/livekit.RoomService/ListRooms"
+    tok = make_admin_jwt(info["api_key"], info["api_secret"])
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1.8) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        rooms = {}
+        for r in raw.get("rooms") or []:
+            rname = r.get("name") or ""
+            if not rname:
+                continue
+            p_cnt = int(r.get("numParticipants") or r.get("num_participants") or 0)
+            pub_cnt = int(r.get("numPublishers") or r.get("num_publishers") or 0)
+            rooms[rname] = {"participants": p_cnt, "publishers": pub_cnt}
+        return {"ok": True, "rooms": rooms}
+    except Exception:
+        return {"ok": False, "rooms": {}}
+
+
+def query_all_nodes_rooms(force_refresh: bool = False) -> dict:
+    now = time.time()
+    with _rooms_cache_lock:
+        if not force_refresh and (now - _rooms_cache["ts"]) < ROOMS_CACHE_TTL and _rooms_cache["data"]:
+            return _rooms_cache["data"]
+
+    res = {}
+    with ThreadPoolExecutor(max_workers=max(1, len(NODES))) as pool:
+        futs = {pool.submit(_query_one_node, nid, info): nid for nid, info in NODES.items()}
+        for fut in as_completed(futs):
+            nid = futs[fut]
+            try:
+                res[nid] = fut.result()
+            except Exception:
+                res[nid] = {"ok": False, "rooms": {}}
+
+    with _rooms_cache_lock:
+        _rooms_cache["ts"] = time.time()
+        _rooms_cache["data"] = res
+    return res
+
+
+def locate_room(room: str, preferred_node: str = "", force_refresh: bool = False):
+    snapshot = query_all_nodes_rooms(force_refresh=force_refresh)
+    node_stats = {}
+    best_node = None
+    best_score = (-1, -1, -1)
+
+    for nid, info in NODES.items():
+        snap = snapshot.get(nid) or {"ok": False, "rooms": {}}
+        rstat = (snap.get("rooms") or {}).get(room) or {"participants": 0, "publishers": 0}
+        p_cnt = int(rstat.get("participants") or 0)
+        pub_cnt = int(rstat.get("publishers") or 0)
+        node_stats[nid] = {
+            "participants": p_cnt,
+            "publishers": pub_cnt,
+            "ok": bool(snap.get("ok")),
+            "label": info.get("short_label") or info.get("label") or nid,
+        }
+        if p_cnt > 0:
+            pref_tie = 1 if nid == preferred_node else 0
+            score = (pub_cnt, p_cnt, pref_tie)
+            if score > best_score:
+                best_score = score
+                best_node = nid
+
+    return best_node, node_stats
+
+
+INDEX_HTML_PATH = "/opt/livekit/web/static/index.html"
+_ui_ver_cache = {"mtime": 0.0, "ver": ""}
+
+
+def get_ui_version() -> str:
+    try:
+        st = os.stat(INDEX_HTML_PATH)
+        if st.st_mtime != _ui_ver_cache["mtime"]:
+            raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(40000)
+            m = re.search(r'PAGE_UI_VERSION\s*=\s*"([^"]+)"', raw)
+            _ui_ver_cache["ver"] = m.group(1) if m else str(int(st.st_mtime))
+            _ui_ver_cache["mtime"] = st.st_mtime
+        return _ui_ver_cache["ver"]
+    except Exception:
+        return ""
+
+
+def clean_str(val: str, max_len: int = 32) -> str:
+    s = re.sub(r"[\r\n\t\x00-\x1f]", "", str(val or "")).strip()
+    return s[:max_len]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send_json(self, code: int, obj: dict):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _client_ip(self) -> str:
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def _read_json_body(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 4096:
+                return None
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except Exception:
+            return None
+
+    def _check_password(self, data: dict) -> bool:
+        ip = self._client_ip()
+        now = time.time()
+        fail_log[ip] = [t for t in fail_log[ip] if now - t < FAIL_WINDOW]
+        if len(fail_log[ip]) >= MAX_FAILS:
+            self._send_json(429, {"error": "密码错误次数过多，请 5 分钟后再试"})
+            return False
+        pw = str(data.get("password") or "")
+        if not hmac.compare_digest(pw, ROOM_PASSWORD):
+            fail_log[ip].append(now)
+            self._send_json(401, {"error": "访问密码错误"})
+            return False
+        return True
+
+    def do_GET(self):
+        if self.path == "/api/health":
+            self._send_json(200, {"ok": True})
+            return
+        if self.path == "/api/nodes":
+            items = []
+            for nid, info in NODES.items():
+                items.append({
+                    "id": nid,
+                    "label": info.get("label", nid),
+                    "shortLabel": info.get("short_label", nid),
+                    "maxBitrate": info.get("max_bitrate", 10_000_000),
+                    "note": info.get("note", ""),
+                })
+            self._send_json(200, {"default": DEFAULT_NODE, "nodes": items})
+            return
+        self._send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self.path == "/api/room-status":
+            data = self._read_json_body()
+            if data is None:
+                self._send_json(400, {"error": "invalid json"})
+                return
+            if not self._check_password(data):
+                return
+            room = clean_str(data.get("room") or "TeamA", 32)
+            if not room:
+                self._send_json(400, {"error": "房间名不能为空"})
+                return
+            active_node, node_stats = locate_room(room)
+            self._send_json(200, {
+                "room": room,
+                "activeNode": active_node,
+                "defaultNode": DEFAULT_NODE,
+                "nodes": node_stats,
+            })
+            return
+
+        if self.path != "/api/token":
+            self._send_json(404, {"error": "not found"})
+            return
+
+        data = self._read_json_body()
+        if data is None:
+            self._send_json(400, {"error": "invalid json"})
+            return
+        if not self._check_password(data):
+            return
+
+        room = clean_str(data.get("room") or "TeamA", 32)
+        name = clean_str(data.get("name") or "Guest", 24)
+        if not room or not name:
+            self._send_json(400, {"error": "房间名和昵称不能为空"})
+            return
+
+        raw_node = clean_str(data.get("node") or "auto", 16).lower()
+        force_node = bool(data.get("forceNode"))
+        owner_id = clean_str(data.get("ownerIdentity") or "", 64)
+
+        if raw_node != "auto" and raw_node not in NODES:
+            self._send_json(400, {"error": f"未知节点: {raw_node}"})
+            return
+
+        requested_node = raw_node
+        final_node = DEFAULT_NODE if raw_node == "auto" else raw_node
+        auto_routed = False
+
+        # Auto-locate active room across nodes unless explicitly forced or bound to a browser owner
+        if (raw_node == "auto") or (not force_node and not owner_id):
+            best_node, node_stats = locate_room(room, preferred_node=final_node)
+            if raw_node == "auto":
+                if best_node:
+                    final_node = best_node
+                    auto_routed = True
+            else:
+                req_cnt = (node_stats.get(final_node) or {}).get("participants", 0)
+                if req_cnt == 0 and best_node and best_node != final_node:
+                    final_node = best_node
+                    auto_routed = True
+
+        node = NODES[final_node]
+        meta = json.dumps({"nativeOf": owner_id}, separators=(",", ":")) if owner_id else ""
+        identity = f"{name}#{secrets.token_hex(2)}"
+        token = make_livekit_jwt(
+            node["api_key"],
+            node["api_secret"],
+            identity,
+            name,
+            room,
+            metadata=meta,
+            can_subscribe=(not owner_id),
+        )
+        self._send_json(200, {
+            "token": token,
+            "wsUrl": node["ws_url"],
+            "room": room,
+            "name": name,
+            "identity": identity,
+            "node": final_node,
+            "requestedNode": requested_node,
+            "autoRouted": auto_routed,
+            "nodeLabel": node.get("label", final_node),
+            "nodeShort": node.get("short_label", final_node),
+            "maxBitrate": node.get("max_bitrate", 10_000_000),
+            "uiVersion": get_ui_version(),
+        })
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("127.0.0.1", 7885), Handler)
+    srv.serve_forever()

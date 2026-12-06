@@ -1,0 +1,26 @@
+port: 7880
+bind_addresses:
+  - "127.0.0.1"
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  # Replace with this relay node's public IPv4 address
+  node_ip: YOUR_RELAY_PUBLIC_IPV4
+  use_external_ip: false
+  enable_loopback_candidate: false
+  # 6000 packets absorbs >1.1s at 50 Mbps (~5300 pps) across high-RTT cross-ocean links
+  packet_buffer_size_video: 6000
+  packet_buffer_size_audio: 400
+  pli_throttle:
+    low_quality: 500ms
+    mid_quality: 500ms
+    high_quality: 500ms
+keys:
+  # Generate with: livekit-server generate-keys
+  API_KEY_RELAY_REPLACE_ME: API_SECRET_RELAY_REPLACE_ME
+room:
+  max_participants: 8
+  empty_timeout: 300
+  departure_timeout: 20
+logging:
+  level: info

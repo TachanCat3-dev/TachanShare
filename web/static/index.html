@@ -1,0 +1,4042 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>TachanShare · 极速屏幕共享</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131823;
+      --panel-2: #1a2130;
+      --border: #273145;
+      --text: #e6edf7;
+      --muted: #8b98b1;
+      --accent: #4c8dff;
+      --accent-hover: #3b7cf0;
+      --danger: #e5534b;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select {
+      font: inherit; color: var(--text);
+    }
+    .hidden { display: none !important; }
+
+    /* Join View */
+    #join-view {
+      min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 16px; padding: 28px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.45);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .brand-dot {
+      width: 11px; height: 11px; border-radius: 50%; background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    .card h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .sub { margin: 0 0 22px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .field input, .field select {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      background: var(--bg); border: 1px solid var(--border); outline: none;
+      transition: border-color .15s;
+    }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      padding: 4px 10px; font-size: 12px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); cursor: pointer;
+    }
+    .chip:hover, .chip.active { border-color: var(--accent); color: var(--text); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--panel-2); cursor: pointer; font-size: 13px; font-weight: 500;
+      transition: background .15s, border-color .15s, opacity .15s;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: #232c40; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-danger { background: rgba(229,83,75,0.16); border-color: rgba(229,83,75,0.45); color: #ff8e87; }
+    .btn-danger:hover:not(:disabled) { background: rgba(229,83,75,0.28); }
+    .btn-full { width: 100%; padding: 11px 16px; font-size: 14px; margin-top: 6px; }
+    .err-box {
+      margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13px;
+      background: rgba(229,83,75,0.14); border: 1px solid rgba(229,83,75,0.4); color: #ffb4ae;
+    }
+
+    /* Room View */
+    #room-view {
+      height: 100%; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 16px; background: var(--panel);
+      border-bottom: 1px solid var(--border); flex-shrink: 0;
+    }
+    .top-left, .top-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill strong { color: var(--text); font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(63,185,80,.7); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--danger); }
+    select.ctrl {
+      padding: 7px 10px; border-radius: 10px; background: var(--bg);
+      border: 1px solid var(--border); font-size: 12px; outline: none;
+    }
+    select.ctrl:disabled { opacity: 0.55; cursor: not-allowed; }
+    label.chk {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+      color: var(--muted); padding: 6px 10px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border); cursor: pointer;
+    }
+    label.chk input { margin: 0; accent-color: var(--accent); }
+
+    .banner {
+      padding: 8px 16px; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 12px; flex-shrink: 0;
+      background: rgba(210,153,34,0.14); border-bottom: 1px solid rgba(210,153,34,0.35); color: #f2cc60;
+    }
+    .banner.err {
+      background: rgba(229,83,75,0.14); border-bottom-color: rgba(229,83,75,0.4); color: #ffb4ae;
+    }
+    .banner-actions { display: flex; align-items: center; gap: 8px; }
+
+    .stage {
+      flex: 1; min-height: 0; padding: 14px; overflow: auto;
+      display: flex; flex-direction: column;
+    }
+    .empty-state {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; gap: 10px; color: var(--muted);
+      border: 1px dashed var(--border); border-radius: 16px; padding: 32px;
+    }
+    .empty-state h2 { margin: 0; font-size: 17px; color: var(--text); font-weight: 500; }
+    .empty-state p { margin: 0; font-size: 13px; max-width: 520px; line-height: 1.65; }
+
+    .grid {
+      flex: 1; min-height: 0; display: grid; gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      align-content: stretch;
+    }
+    .grid.single { grid-template-columns: 1fr; }
+    .tile {
+      position: relative; background: #000; border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden; display: flex; align-items: center; justify-content: center;
+      min-height: 280px;
+    }
+    .tile.pinned { grid-column: 1 / -1; min-height: 68vh; }
+    .tile video {
+      width: 100%; height: 100%; object-fit: contain; display: block; background: #000;
+    }
+    .tile-top {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .tile-meta-group {
+      display: inline-flex; align-items: center; gap: 6px; min-width: 0;
+    }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px;
+      background: rgba(11,14,20,0.78); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12); color: #f0f6fc;
+      display: inline-flex; align-items: center; gap: 6px;
+      white-space: nowrap;
+    }
+    .badge.mode-p2p {
+      background: rgba(63,185,80,0.22); border-color: rgba(63,185,80,0.5); color: #7ee787;
+      font-weight: 600; font-size: 11px; padding: 3px 8px;
+    }
+    .badge.mode-sfu {
+      background: rgba(76,141,255,0.22); border-color: rgba(76,141,255,0.5); color: #9ec5ff;
+      font-weight: 600; font-size: 11px; padding: 3px 8px;
+    }
+    .badge.stats { font-variant-numeric: tabular-nums; color: #b8c7e0; font-size: 11px; }
+    .badge.stats.warn { color: #f2cc60; border-color: rgba(210,153,34,0.45); }
+    .tile-bar {
+      position: absolute; left: 10px; right: 10px; bottom: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 10px; border-radius: 10px;
+      background: rgba(11,14,20,0.82); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.12);
+      opacity: 0; transition: opacity .18s;
+    }
+    .tile:hover .tile-bar, .tile:focus-within .tile-bar, .tile.touch .tile-bar { opacity: 1; }
+    .tile-controls { display: flex; align-items: center; gap: 6px; }
+    .tile-btn {
+      padding: 5px 9px; font-size: 12px; border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+      color: #fff; cursor: pointer;
+    }
+    .tile-btn:hover { background: rgba(255,255,255,0.18); }
+    .vol { width: 84px; accent-color: var(--accent); cursor: pointer; }
+
+    /* Advanced Settings Popover */
+    .adv-wrap { position: relative; }
+    .adv-pop {
+      position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
+      width: 286px; padding: 14px; border-radius: 14px;
+      background: var(--panel); border: 1px solid var(--border);
+      box-shadow: 0 18px 48px rgba(0,0,0,0.58);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .adv-row { display: flex; flex-direction: column; gap: 4px; }
+    .adv-row label { font-size: 11px; color: var(--muted); }
+    .adv-row select.ctrl { width: 100%; }
+    .adv-note {
+      font-size: 11px; color: var(--muted); line-height: 1.45;
+      border-top: 1px solid var(--border); padding-top: 8px;
+    }
+
+    /* Zero-GPU Local Preview Placeholder */
+    .local-placeholder {
+      position: absolute; inset: 0; z-index: 2;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; padding: 24px; text-align: center;
+      background: radial-gradient(circle at 50% 35%, #162033 0%, #0b0e14 75%);
+    }
+    .local-placeholder .lp-title {
+      font-size: 15px; font-weight: 600; color: var(--text);
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .local-placeholder .lp-sub {
+      font-size: 12px; color: var(--muted); max-width: 360px; line-height: 1.5;
+    }
+    .local-placeholder .lp-stat {
+      font-size: 12px; color: #9ec5ff; font-variant-numeric: tabular-nums;
+      padding: 4px 12px; border-radius: 999px;
+      background: rgba(76,141,255,0.12); border: 1px solid rgba(76,141,255,0.3);
+    }
+
+    .footer {
+      display: flex; align-items: center; gap: 8px; padding: 8px 16px;
+      background: var(--panel); border-top: 1px solid var(--border);
+      overflow-x: auto; flex-shrink: 0; font-size: 12px; color: var(--muted);
+    }
+    .member {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+      white-space: nowrap;
+    }
+    .member .live {
+      font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      background: rgba(63,185,80,0.2); color: #56d364; border: 1px solid rgba(63,185,80,0.45);
+    }
+    .member .live.sfu {
+      background: rgba(76,141,255,0.2); color: #9ec5ff; border-color: rgba(76,141,255,0.45);
+    }
+
+    /* Turbo Mode Pill Toggle */
+    label.turbo-toggle {
+      position: relative;
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 5px 10px 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 500;
+      color: var(--muted); background: var(--panel-2); border: 1px solid var(--border);
+      cursor: pointer; user-select: none;
+      transition: background .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    label.turbo-toggle:hover { border-color: #3a4864; color: var(--text); }
+    label.turbo-toggle input {
+      position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+    }
+    label.turbo-toggle .turbo-switch {
+      position: relative; width: 30px; height: 17px; border-radius: 999px;
+      background: #2c364d; border: 1px solid rgba(255,255,255,0.08);
+      transition: background .2s ease, border-color .2s ease; flex-shrink: 0;
+    }
+    label.turbo-toggle .turbo-switch::after {
+      content: ""; position: absolute; top: 1px; left: 1px;
+      width: 13px; height: 13px; border-radius: 50%; background: #c5d1e5;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.45);
+      transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1), background .2s ease;
+    }
+    label.turbo-toggle.active {
+      color: #7ee787; background: rgba(63,185,80,0.13);
+      border-color: rgba(63,185,80,0.48);
+      box-shadow: 0 0 14px rgba(63,185,80,0.14);
+    }
+    label.turbo-toggle.active .turbo-switch {
+      background: var(--ok); border-color: rgba(63,185,80,0.8);
+    }
+    label.turbo-toggle.active .turbo-switch::after {
+      transform: translateX(13px); background: #fff;
+    }
+    label.turbo-toggle:has(input:focus-visible) {
+      outline: 2px solid var(--accent); outline-offset: 2px;
+    }
+
+    /* Chromium-style Native Screen & Window Picker Modal */
+    .picker-backdrop {
+      position: fixed; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+      background: rgba(6, 9, 15, 0.72);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      animation: pickerFadeIn .14s ease-out;
+    }
+    @keyframes pickerFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .picker-dialog {
+      width: 100%; max-width: 760px; max-height: 88vh;
+      display: flex; flex-direction: column;
+      background: #141925; border: 1px solid #2b364d; border-radius: 16px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset;
+      overflow: hidden;
+      animation: pickerPopIn .16s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes pickerPopIn {
+      from { opacity: 0; transform: translateY(8px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .picker-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 16px 20px 12px;
+    }
+    .picker-header-left {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0;
+    }
+    .picker-title {
+      margin: 0; font-size: 16px; font-weight: 600; color: var(--text); letter-spacing: -0.01em;
+    }
+    .picker-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      color: #8be99a; background: rgba(63, 185, 80, 0.14);
+      border: 1px solid rgba(63, 185, 80, 0.38); white-space: nowrap;
+    }
+    .picker-header-actions {
+      display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+    }
+    .picker-icon-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      height: 30px; padding: 0 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel-2);
+      color: var(--muted); font-size: 12px; cursor: pointer;
+      transition: background .15s, color .15s, border-color .15s;
+    }
+    .picker-icon-btn:hover:not(:disabled) { background: #232c40; color: var(--text); border-color: #3a4864; }
+    .picker-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .picker-close-btn {
+      width: 30px; padding: 0; font-size: 18px; line-height: 1;
+    }
+    .picker-tabs {
+      display: flex; align-items: center; gap: 4px;
+      padding: 0 20px; border-bottom: 1px solid var(--border);
+    }
+    .picker-tab {
+      position: relative; padding: 10px 14px; background: transparent; border: none;
+      color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: color .15s;
+    }
+    .picker-tab:hover { color: var(--text); }
+    .picker-tab.active { color: #7db0ff; font-weight: 600; }
+    .picker-tab.active::after {
+      content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2.5px;
+      border-radius: 2px 2px 0 0; background: var(--accent);
+    }
+    .picker-tab-count {
+      font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+    }
+    .picker-tab.active .picker-tab-count { color: #9ec5ff; }
+    .picker-body {
+      flex: 1; min-height: 220px; max-height: 52vh; overflow-y: auto;
+      padding: 16px 20px; background: #0f131d;
+    }
+    .picker-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .picker-card {
+      display: flex; flex-direction: column; gap: 8px; padding: 8px;
+      border-radius: 12px; background: #161c2a; border: 1.5px solid #263046;
+      cursor: pointer; text-align: left; outline: none;
+      transition: border-color .15s, background .15s, box-shadow .15s, transform .12s;
+    }
+    .picker-card:hover {
+      border-color: #3f5278; background: #1a2234;
+    }
+    .picker-card.selected {
+      border-color: var(--accent); background: rgba(76, 141, 255, 0.12);
+      box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.34), 0 8px 24px rgba(76, 141, 255, 0.18);
+    }
+    .picker-thumb-wrap {
+      position: relative; width: 100%; aspect-ratio: 16 / 9;
+      background: #080b11; border-radius: 8px; overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.06);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .picker-thumb {
+      width: 100%; height: 100%; object-fit: contain; display: block;
+    }
+    .picker-thumb-empty {
+      font-size: 12px; color: #67758f; user-select: none;
+    }
+    .picker-primary-tag {
+      position: absolute; top: 6px; left: 6px;
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600;
+      background: rgba(76, 141, 255, 0.88); color: #fff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    }
+    .picker-min-tag {
+      position: absolute; top: 6px; right: 6px;
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 500;
+      background: rgba(11, 14, 20, 0.82); color: #d29922;
+      border: 1px solid rgba(210, 153, 34, 0.45);
+    }
+    .picker-meta {
+      display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 2px 2px;
+    }
+    .picker-card-title {
+      font-size: 13px; font-weight: 500; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .picker-card-sub {
+      font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .picker-state {
+      min-height: 210px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center;
+      gap: 12px; padding: 24px 16px; color: var(--muted);
+    }
+    .picker-spinner {
+      width: 28px; height: 28px; border-radius: 50%;
+      border: 3px solid rgba(76, 141, 255, 0.2); border-top-color: var(--accent);
+      animation: pickerSpin .75s linear infinite;
+    }
+    @keyframes pickerSpin { to { transform: rotate(360deg); } }
+    .picker-state-title { font-size: 14px; font-weight: 500; color: var(--text); }
+    .picker-state-sub { font-size: 12px; color: var(--muted); max-width: 440px; line-height: 1.55; }
+    .picker-err-card {
+      max-width: 480px; width: 100%; padding: 18px 20px; border-radius: 12px;
+      background: rgba(210, 153, 34, 0.08); border: 1px solid rgba(210, 153, 34, 0.35);
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+    }
+    .picker-err-card .picker-err-msg {
+      font-size: 13px; color: #f4d68c; line-height: 1.6;
+    }
+    .picker-err-actions {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+    }
+    .picker-inline-err {
+      margin: 0 20px 10px; padding: 8px 12px; border-radius: 8px; font-size: 12px;
+      background: rgba(229,83,75,0.14); border: 1px solid rgba(229,83,75,0.4); color: #ffb4ae;
+    }
+    .picker-footer {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 12px 20px;
+      background: var(--panel); border-top: 1px solid var(--border);
+    }
+    .picker-audio-chk {
+      display: inline-flex; align-items: center; gap: 7px; font-size: 13px;
+      color: var(--text); cursor: pointer; user-select: none;
+    }
+    .picker-audio-chk input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+    .picker-footer-actions {
+      display: flex; align-items: center; gap: 8px;
+    }
+
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: 1fr; }
+      .tile-bar { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <section id="join-view">
+    <form class="card" id="join-form">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>屏幕共享</h1>
+      </div>
+      <p class="sub">开箱自动 GPU 硬编与防卡顿缓冲 · 语音请继续使用 TS6</p>
+
+      <div class="field">
+        <label for="in-name">昵称</label>
+        <input id="in-name" type="text" maxlength="24" placeholder="输入你的昵称" required autocomplete="nickname" />
+      </div>
+
+      <div class="field">
+        <label for="in-room">房间名</label>
+        <input id="in-room" type="text" maxlength="32" value="TeamA" required />
+        <div class="chips" id="room-chips">
+          <button type="button" class="chip" data-room="TeamA">TeamA</button>
+          <button type="button" class="chip" data-room="TeamB">TeamB</button>
+          <button type="button" class="chip" data-room="TeamC">TeamC</button>
+          <button type="button" class="chip" data-room="大厅">大厅</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="in-pw">访问密码</label>
+        <input id="in-pw" type="password" placeholder="输入房间访问密码（成功进入后自动记住）" required autocomplete="current-password" />
+      </div>
+
+      <div class="field">
+        <label for="in-node">中转节点</label>
+        <select id="in-node" class="ctrl" style="width:100%;height:40px;padding:0 10px;">
+          <option value="auto" selected>自动定位（优先进入该房间已有人的节点）</option>
+          <option value="kr">首尔 30M（低延迟直连 · 限 20 Mbps）</option>
+          <option value="us">洛杉矶 200M（超高码率 · 限 60 Mbps）</option>
+          <option value="us30">洛杉矶 30M（不限流量 · 限 12 Mbps）</option>
+          <option value="uk">伦敦 500M（超高码率 · 限 60 Mbps）</option>
+        </select>
+        <div id="join-room-hint" style="margin-top:6px;font-size:12px;color:#7ee787;min-height:16px;"></div>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-full" id="btn-join">进入房间</button>
+      <div id="join-err" class="err-box hidden"></div>
+    </form>
+  </section>
+
+  <section id="room-view" class="hidden">
+    <header class="topbar">
+      <div class="top-left">
+        <span class="pill"><span class="dot" id="conn-dot"></span><strong id="room-label">TeamA</strong></span>
+        <span class="pill" id="conn-state">连接中...</span>
+        <span class="pill" id="net-pill">信令: 检测中</span>
+      </div>
+      <div class="top-right">
+        <select id="node-select" class="ctrl" title="切换中转节点（同房成员需选同一节点）">
+          <option value="kr">节点: 首尔 30M</option>
+          <option value="us">节点: 洛杉矶 200M</option>
+          <option value="us30">节点: 洛杉矶 30M</option>
+          <option value="uk">节点: 伦敦 500M</option>
+        </select>
+        <select id="preset-select" class="ctrl" title="共享画质模式（自动 GPU 硬编与防卡顿）">
+          <option value="1080p60" selected>流畅 60fps（推荐 · 1080p）</option>
+          <option value="1080p30">高清文字 30fps（代码/文档）</option>
+          <option value="720p60">游戏高负载 720p 60fps（更稳）</option>
+        </select>
+        <label class="chk" id="audio-wrap">
+          <input type="checkbox" id="chk-audio" checked />
+          共享声音
+        </label>
+        <label class="turbo-toggle" id="turbo-wrap" title="开启后使用本机原生硬编 60fps 共享（免游戏遮挡降帧，关闭则走浏览器原生共享）">
+          <input type="checkbox" id="chk-turbo" />
+          <span class="turbo-label">⚡ 极速</span>
+          <span class="turbo-switch" aria-hidden="true"></span>
+        </label>
+        <button type="button" class="btn btn-primary" id="btn-share">开始共享屏幕</button>
+        <button type="button" class="btn" id="btn-copy">复制链接</button>
+        <div class="adv-wrap" id="adv-wrap">
+          <button type="button" class="btn" id="btn-adv" title="高级网络与编码选项">⚙ 高级</button>
+          <div id="adv-pop" class="adv-pop hidden">
+            <div class="adv-row">
+              <label for="mode-select">连接方式</label>
+              <select id="mode-select" class="ctrl">
+                <option value="sfu" selected>服务器中转（默认·稳通）</option>
+                <option value="p2p">P2P 直连（失败自动切中转）</option>
+              </select>
+            </div>
+            <div class="adv-row">
+              <label for="transport-select">传输协议</label>
+              <select id="transport-select" class="ctrl">
+                <option value="auto" selected>UDP 优先（默认）</option>
+                <option value="tcp">强制 TCP（UDP 受限时用）</option>
+              </select>
+            </div>
+            <div class="adv-row">
+              <label for="codec-select">视频编码</label>
+              <select id="codec-select" class="ctrl">
+                <option value="auto" selected>自动（优先 GPU 硬编）</option>
+                <option value="h265">H.265（HEVC GPU 硬编）</option>
+                <option value="h264">H.264（通用兼容）</option>
+                <option value="vp9">VP9（软编高清晰）</option>
+                <option value="av1">AV1（RTX 40/50 硬件编码·省码率）</option>
+                <option value="vp8">VP8（通用软编）</option>
+              </select>
+            </div>
+            <div class="adv-row">
+              <label for="bitrate-select">码率上限</label>
+              <select id="bitrate-select" class="ctrl">
+                <option value="auto" selected>自动调节（防突发卡顿）</option>
+                <option value="4000000">4 Mbps（省流量）</option>
+                <option value="8000000">8 Mbps（均衡流畅）</option>
+                <option value="12000000">12 Mbps（高画质）</option>
+                <option value="20000000">20 Mbps（超清）</option>
+                <option value="30000000">30 Mbps（高帧超清）</option>
+                <option value="40000000">40 Mbps（极致无损感）</option>
+                <option value="50000000">50 Mbps（拉满 · 需 200M/500M 节点）</option>
+              </select>
+            </div>
+            <div class="adv-row" style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;">
+              <label>OBS WHIP 推流（直推本房间）</label>
+              <button type="button" class="btn" id="btn-copy-whip" style="width:100%;font-size:12px;">复制 OBS WHIP 服务器地址</button>
+              <div id="whip-copy-hint" style="font-size:11px;color:var(--muted);line-height:1.45;margin-top:4px;">OBS 推流服务选「WHIP」，服务器粘贴上述地址，Bearer 令牌填房间密码（需本机运行 TachanShare.exe，免额外端口、支持 AV1/H.265/H.264 与游戏捕获）。</div>
+            </div>
+            <div class="adv-note">默认已启用 GPU 硬编、自动平滑缓冲、隐藏本地预览（省显卡）及拥塞保护，一般无需手动调整。</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-danger" id="btn-leave">退出</button>
+      </div>
+    </header>
+
+    <div id="audio-banner" class="banner hidden">
+      <span>浏览器已拦截自动播放音频，点击右侧按钮启用共享画面声音。</span>
+      <div class="banner-actions">
+        <button type="button" class="btn btn-primary" id="btn-unlock-audio">启用声音</button>
+      </div>
+    </div>
+    <div id="p2p-banner" class="banner hidden">
+      <span id="p2p-banner-text"></span>
+      <div class="banner-actions">
+        <button type="button" class="btn btn-primary" id="btn-switch-sfu">一键切到 SFU 中转</button>
+        <button type="button" class="btn" id="btn-dismiss-p2p">忽略</button>
+      </div>
+    </div>
+    <div id="room-banner" class="banner err hidden">
+      <span id="room-banner-text"></span>
+      <div class="banner-actions">
+        <button type="button" class="btn" id="btn-dismiss-banner">关闭</button>
+      </div>
+    </div>
+
+    <main class="stage">
+      <div id="empty-state" class="empty-state">
+        <h2>当前房间还没有人在共享屏幕</h2>
+        <p>点击右上角 <strong>开始共享屏幕</strong> 即可共享。默认采用 <strong>P2P 直连</strong>（国内延迟低、不耗服务器流量）；如遇校园网/跨国打洞失败或多人观看上行吃紧，可直接在顶部切换为 <strong>服务器中转（SFU）</strong>，共享中可无缝切换无需重选窗口。</p>
+      </div>
+      <div id="stream-grid" class="grid hidden"></div>
+    </main>
+
+    <footer class="footer" id="member-bar">
+      <span>在线成员：</span>
+    </footer>
+  </section>
+
+  <div id="native-picker-modal" class="picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+    <div class="picker-dialog">
+      <div class="picker-header">
+        <div class="picker-header-left">
+          <h2 class="picker-title" id="picker-title">选择要共享的内容</h2>
+          <span class="picker-badge">⚡ 极速 60fps · 原生硬编</span>
+        </div>
+        <div class="picker-header-actions">
+          <button type="button" class="picker-icon-btn" id="picker-btn-refresh" title="刷新屏幕与窗口列表">↻ 刷新</button>
+          <button type="button" class="picker-icon-btn picker-close-btn" id="picker-btn-close" title="关闭" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div class="picker-tabs" role="tablist">
+        <button type="button" class="picker-tab active" id="picker-tab-monitors" role="tab" aria-selected="true" data-tab="monitors">
+          整个屏幕 <span class="picker-tab-count" id="picker-count-monitors">(0)</span>
+        </button>
+        <button type="button" class="picker-tab" id="picker-tab-windows" role="tab" aria-selected="false" data-tab="windows">
+          窗口 <span class="picker-tab-count" id="picker-count-windows">(0)</span>
+        </button>
+      </div>
+      <div class="picker-body" id="picker-body"></div>
+      <div id="picker-inline-err" class="picker-inline-err hidden"></div>
+      <div class="picker-footer">
+        <label class="picker-audio-chk">
+          <input type="checkbox" id="picker-chk-audio" checked />
+          同时共享系统音频
+        </label>
+        <div class="picker-footer-actions">
+          <button type="button" class="btn" id="picker-btn-cancel">取消</button>
+          <button type="button" class="btn btn-primary" id="picker-btn-confirm" disabled>共享</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/livekit-client.umd.min.js"></script>
+  <script>
+    (() => {
+      const PAGE_UI_VERSION = "20261206-v10";
+      const h264ProfileRank = (fmtp) => {
+        const s = String(fmtp || "").toLowerCase();
+        const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
+        if (s.includes("profile-level-id=6400")) return pm1 ? 0 : 3;
+        if (s.includes("profile-level-id=4d00")) return pm1 ? 1 : 4;
+        if (s.includes("profile-level-id=4200")) return pm1 ? 2 : 5;
+        if (s.includes("profile-level-id=42e0")) return pm1 ? 8 : 9;
+        return 6;
+      };
+      const reorderH264Capabilities = (codecs) => {
+        if (!Array.isArray(codecs) || codecs.length < 2) return codecs;
+        const idx = [];
+        const h264s = [];
+        codecs.forEach((c, i) => {
+          if (c && typeof c.mimeType === "string" && c.mimeType.toLowerCase() === "video/h264") {
+            idx.push(i);
+            h264s.push(c);
+          }
+        });
+        if (h264s.length < 2) return codecs;
+        h264s.sort((a, b) => h264ProfileRank(a.sdpFmtpLine) - h264ProfileRank(b.sdpFmtpLine));
+        const out = codecs.slice();
+        idx.forEach((pos, k) => { out[pos] = h264s[k]; });
+        return out;
+      };
+      let forceTcpMode = false;
+      let targetStartBitrateKbps = 0;
+      (() => {
+        const PC = window.RTCPeerConnection;
+        if (!PC || PC.__lkTcpPatched) return;
+        PC.__lkTcpPatched = true;
+
+        const injectVideoStartBitrate = (sdp, startKbps) => {
+          if (!startKbps || startKbps < 500 || typeof sdp !== "string") return sdp;
+          const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+          const sections = sdp.split(/(?=m=)/);
+          const skip = new Set(["RTX", "RED", "ULPFEC", "FLEXFEC-03", "CN"]);
+          const out = sections.map((sec) => {
+            if (!sec.startsWith("m=video ")) return sec;
+            const lines = sec.split(eol);
+            const videoPts = [];
+            for (const line of lines) {
+              const m = /^a=rtpmap:(\d+)\s+([A-Za-z0-9_-]+)\//.exec(line);
+              if (m && !skip.has(m[2].toUpperCase())) videoPts.push(m[1]);
+            }
+            if (!videoPts.length) return sec;
+            const ptSet = new Set(videoPts);
+            const seenFmtp = new Set();
+            const patched = [];
+            for (const line of lines) {
+              const fm = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+              if (fm && ptSet.has(fm[1])) {
+                seenFmtp.add(fm[1]);
+                let cfg = fm[2];
+                if (/x-google-start-bitrate=\d+/.test(cfg)) {
+                  cfg = cfg.replace(/x-google-start-bitrate=\d+/, `x-google-start-bitrate=${startKbps}`);
+                } else {
+                  cfg += `;x-google-start-bitrate=${startKbps}`;
+                }
+                patched.push(`a=fmtp:${fm[1]} ${cfg}`);
+                continue;
+              }
+              patched.push(line);
+            }
+            const missing = videoPts.filter((pt) => !seenFmtp.has(pt));
+            if (missing.length) {
+              const finalLines = [];
+              for (const line of patched) {
+                finalLines.push(line);
+                const rm = /^a=rtpmap:(\d+)\s+/.exec(line);
+                if (rm && missing.includes(rm[1])) {
+                  finalLines.push(`a=fmtp:${rm[1]} x-google-start-bitrate=${startKbps}`);
+                }
+              }
+              return finalLines.join(eol);
+            }
+            return patched.join(eol);
+          });
+          return out.join("");
+        };
+
+        // Prefer GPU hardware H.264 profiles (High 6400xx / Main 4d00xx / Baseline 4200xx) over CBP 42e01f (OpenH264 SW)
+        const preferHardwareH264Sdp = (sdp) => {
+          if (typeof sdp !== "string" || !sdp.includes("H264")) return sdp;
+          const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+          const sections = sdp.split(/(?=m=)/);
+          const out = sections.map((sec) => {
+            if (!sec.startsWith("m=video ")) return sec;
+            const lines = sec.split(eol);
+            const h264Pts = new Set();
+            const fmtpByPt = new Map();
+            for (const line of lines) {
+              const rm = /^a=rtpmap:(\d+)\s+H264\//i.exec(line);
+              if (rm) h264Pts.add(rm[1]);
+              const fm = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+              if (fm) fmtpByPt.set(fm[1], fm[2]);
+            }
+            if (h264Pts.size < 2) return sec;
+            const mParts = lines[0].split(" ");
+            if (mParts.length < 5) return sec;
+            const header = mParts.slice(0, 3);
+            const pts = mParts.slice(3);
+            const slotIdx = [];
+            const foundPts = [];
+            pts.forEach((pt, i) => {
+              if (h264Pts.has(pt)) {
+                slotIdx.push(i);
+                foundPts.push(pt);
+              }
+            });
+            if (foundPts.length < 2) return sec;
+            const hasHw = foundPts.some((pt) => h264ProfileRank(fmtpByPt.get(pt)) <= 2);
+            if (!hasHw) return sec;
+            foundPts.sort((a, b) => h264ProfileRank(fmtpByPt.get(a)) - h264ProfileRank(fmtpByPt.get(b)));
+            slotIdx.forEach((pos, k) => { pts[pos] = foundPts[k]; });
+            lines[0] = [...header, ...pts].join(" ");
+            return lines.join(eol);
+          });
+          return out.join("");
+        };
+
+        const isUdpCand = (str) => typeof str === "string" && /\budp\b/i.test(str);
+        const stripUdpSdp = (sdp) =>
+          sdp
+            .split("\r\n")
+            .filter((line) => !(line.startsWith("a=candidate:") && isUdpCand(line)))
+            .join("\r\n");
+
+        const origAddIce = PC.prototype.addIceCandidate;
+        PC.prototype.addIceCandidate = function (cand, ...rest) {
+          if (!this._isP2P && forceTcpMode && cand && isUdpCand(cand.candidate)) {
+            return Promise.resolve();
+          }
+          return origAddIce.call(this, cand, ...rest);
+        };
+
+        const origSetRemote = PC.prototype.setRemoteDescription;
+        PC.prototype.setRemoteDescription = function (desc, ...rest) {
+          if (desc && typeof desc.sdp === "string") {
+            let sdp = desc.sdp;
+            let modified = false;
+            if (!this._isP2P && forceTcpMode) {
+              sdp = stripUdpSdp(sdp);
+              modified = true;
+            }
+            if (desc.type === "answer") {
+              if (this._isP2P) {
+                const hwSdp = preferHardwareH264Sdp(sdp);
+                if (hwSdp !== sdp) {
+                  sdp = hwSdp;
+                  modified = true;
+                }
+              }
+              if (targetStartBitrateKbps > 0) {
+                sdp = injectVideoStartBitrate(sdp, targetStartBitrateKbps);
+                modified = true;
+              }
+            }
+            if (modified) {
+              return origSetRemote.call(this, { type: desc.type, sdp }, ...rest);
+            }
+          }
+          return origSetRemote.call(this, desc, ...rest);
+        };
+
+        const origAddListener = PC.prototype.addEventListener;
+        PC.prototype.addEventListener = function (type, listener, options) {
+          if (type === "icecandidate" && typeof listener === "function") {
+            const wrapped = function (ev) {
+              if (!this._isP2P && forceTcpMode && ev && ev.candidate && isUdpCand(ev.candidate.candidate)) {
+                return;
+              }
+              return listener.call(this, ev);
+            };
+            listener.__lkTcpWrapped = wrapped;
+            return origAddListener.call(this, type, wrapped, options);
+          }
+          return origAddListener.call(this, type, listener, options);
+        };
+
+        const origRemoveListener = PC.prototype.removeEventListener;
+        PC.prototype.removeEventListener = function (type, listener, options) {
+          if (type === "icecandidate" && listener && listener.__lkTcpWrapped) {
+            return origRemoveListener.call(this, type, listener.__lkTcpWrapped, options);
+          }
+          return origRemoveListener.call(this, type, listener, options);
+        };
+
+        const descProp = Object.getOwnPropertyDescriptor(PC.prototype, "onicecandidate");
+        if (descProp && descProp.set && descProp.get) {
+          Object.defineProperty(PC.prototype, "onicecandidate", {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return this.__lkOrigOnIce || null;
+            },
+            set(fn) {
+              this.__lkOrigOnIce = fn;
+              if (typeof fn !== "function") {
+                descProp.set.call(this, fn);
+                return;
+              }
+              descProp.set.call(this, function (ev) {
+                if (!this._isP2P && forceTcpMode && ev && ev.candidate && isUdpCand(ev.candidate.candidate)) {
+                  return;
+                }
+                return fn.call(this, ev);
+              });
+            },
+          });
+        }
+      })();
+
+      const LK = window.LivekitClient;
+      const P2P_TOPIC = "p2p-sig";
+      const P2P_TIMEOUT_MS = 5500;
+      const RTC_CONFIG = {
+        iceServers: [
+          { urls: "stun:stun.miwifi.com:3478" },
+          { urls: "stun:stun.chat.bilibili.com:3478" },
+          { urls: "stun:stun.cloudflare.com:3478" },
+          { urls: "stun:stun.l.google.com:19302" },
+        ],
+        iceCandidatePoolSize: 2,
+      };
+      const PRESETS = {
+        "1080p60": { width: 1920, height: 1080, fps: 60, bitrate: 12_000_000, minBitrate: 4_000_000, hint: "motion", deg: "maintain-framerate" },
+        "1080p30": { width: 1920, height: 1080, fps: 30, bitrate: 6_000_000, minBitrate: 2_500_000, hint: "detail", deg: "maintain-resolution" },
+        "720p60":  { width: 1280, height: 720,  fps: 60, bitrate: 6_000_000, minBitrate: 2_500_000, hint: "motion", deg: "maintain-framerate" },
+      };
+
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+
+      const $ = (id) => document.getElementById(id);
+      const joinView = $("join-view");
+      const roomView = $("room-view");
+      const joinForm = $("join-form");
+      const inName = $("in-name");
+      const inRoom = $("in-room");
+      const inPw = $("in-pw");
+      const inNode = $("in-node");
+      const joinRoomHint = $("join-room-hint");
+      const btnCopyWhip = $("btn-copy-whip");
+      const whipCopyHint = $("whip-copy-hint");
+      const btnJoin = $("btn-join");
+      const joinErr = $("join-err");
+      const roomLabel = $("room-label");
+      const connDot = $("conn-dot");
+      const connState = $("conn-state");
+      const netPill = $("net-pill");
+      const nodeSelect = $("node-select");
+      const transportSelect = $("transport-select");
+      const modeSelect = $("mode-select");
+
+      const NODE_META = {
+        kr: { shortLabel: "首尔 30M", maxBitrate: 20_000_000 },
+        us: { shortLabel: "洛杉矶 200M", maxBitrate: 60_000_000 },
+        us30: { shortLabel: "洛杉矶 30M", maxBitrate: 12_000_000 },
+        uk: { shortLabel: "伦敦 500M", maxBitrate: 60_000_000 },
+      };
+      let currentNode = "kr";
+      let currentNodeShort = "首尔 30M";
+      let currentNodeMaxBitrate = 20_000_000;
+      let currentTransport = "auto";
+      let sessionCreds = null;
+
+      let autoBitrateFactor = 1.0;
+      let bottleneckStreak = 0;
+      let cleanStreak = 0;
+
+      function effectivePreset(key) {
+        const base = PRESETS[key] || PRESETS["1080p60"];
+        const manualVal = bitrateSelect && bitrateSelect.value !== "auto" ? parseInt(bitrateSelect.value, 10) : 0;
+        const desired = manualVal > 0 ? manualVal : base.bitrate;
+        const cap = currentNodeMaxBitrate || 10_000_000;
+        const capped = Math.min(desired, cap);
+        const scaled = Math.max(base.minBitrate || 2_000_000, Math.round(capped * autoBitrateFactor));
+        return { ...base, bitrate: Math.min(capped, scaled) };
+      }
+
+      function resolveCodec() {
+        const raw = (codecSelect && codecSelect.value) || "auto";
+        const canH265 = !!(LK && LK.supportsH265 && LK.supportsH265());
+        if (raw === "auto") return canH265 ? "h265" : "h264";
+        if (raw === "h265" && !canH265) return "h264";
+        return VALID_CODECS.has(raw) ? raw : "h264";
+      }
+
+      function syncNodeSelection(nid) {
+        const valid = NODE_META[nid] ? nid : "kr";
+        currentNode = valid;
+        currentNodeShort = NODE_META[valid].shortLabel;
+        currentNodeMaxBitrate = NODE_META[valid].maxBitrate;
+        nodeSelect.value = valid;
+        localStorage.setItem("sfu_node", valid);
+      }
+
+      function syncTransportSelection(tr) {
+        const valid = tr === "tcp" ? "tcp" : "auto";
+        currentTransport = valid;
+        forceTcpMode = valid === "tcp";
+        transportSelect.value = valid;
+        localStorage.setItem("sfu_transport", valid);
+      }
+      const presetSelect = $("preset-select");
+      const codecSelect = $("codec-select");
+      const bitrateSelect = $("bitrate-select");
+      const advWrap = $("adv-wrap");
+      const btnAdv = $("btn-adv");
+      const advPop = $("adv-pop");
+      const chkAudio = $("chk-audio");
+      const audioWrap = $("audio-wrap");
+      const chkTurbo = $("chk-turbo");
+      const turboWrap = $("turbo-wrap");
+      const btnShare = $("btn-share");
+      const btnCopy = $("btn-copy");
+      const btnLeave = $("btn-leave");
+      const nativePickerModal = $("native-picker-modal");
+      const pickerBody = $("picker-body");
+      const pickerInlineErr = $("picker-inline-err");
+      const pickerTabMonitors = $("picker-tab-monitors");
+      const pickerTabWindows = $("picker-tab-windows");
+      const pickerCountMonitors = $("picker-count-monitors");
+      const pickerCountWindows = $("picker-count-windows");
+      const pickerBtnRefresh = $("picker-btn-refresh");
+      const pickerBtnClose = $("picker-btn-close");
+      const pickerBtnCancel = $("picker-btn-cancel");
+      const pickerBtnConfirm = $("picker-btn-confirm");
+      const pickerChkAudio = $("picker-chk-audio");
+
+      btnAdv.onclick = (e) => {
+        e.stopPropagation();
+        advPop.classList.toggle("hidden");
+      };
+      document.addEventListener("click", (e) => {
+        if (!advPop.classList.contains("hidden") && !advWrap.contains(e.target)) {
+          advPop.classList.add("hidden");
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          advPop.classList.add("hidden");
+          if (typeof pickerOpen !== "undefined" && pickerOpen) {
+            closeNativePickerModal(true);
+          }
+        } else if (e.key === "Enter" && typeof pickerOpen !== "undefined" && pickerOpen) {
+          const activeEl = document.activeElement;
+          if (
+            activeEl &&
+            (activeEl === pickerBtnCancel ||
+              activeEl === pickerBtnClose ||
+              activeEl === pickerBtnRefresh ||
+              activeEl.classList.contains("picker-tab"))
+          ) {
+            return;
+          }
+          if (pickerBtnConfirm && !pickerBtnConfirm.disabled) {
+            e.preventDefault();
+            confirmNativePickerSelection();
+          }
+        }
+      });
+      const audioBanner = $("audio-banner");
+      const btnUnlockAudio = $("btn-unlock-audio");
+      const p2pBanner = $("p2p-banner");
+      const p2pBannerText = $("p2p-banner-text");
+      const btnSwitchSfu = $("btn-switch-sfu");
+      const btnDismissP2p = $("btn-dismiss-p2p");
+      const roomBanner = $("room-banner");
+      const roomBannerText = $("room-banner-text");
+      const btnDismissBanner = $("btn-dismiss-banner");
+      const emptyState = $("empty-state");
+      const streamGrid = $("stream-grid");
+      const memberBar = $("member-bar");
+
+      // Restore saved inputs
+      const params = new URLSearchParams(location.search);
+      inName.value = localStorage.getItem("sfu_name") || "";
+      inRoom.value = params.get("room") || localStorage.getItem("sfu_room") || "TeamA";
+      inPw.value = localStorage.getItem("sfu_pw") || "";
+      const VALID_CODECS = new Set(["auto", "h265", "h264", "vp9", "av1", "vp8"]);
+      const canH265 = !!(LK && LK.supportsH265 && LK.supportsH265());
+      if (localStorage.getItem("share_cfg_v7") !== "1") {
+        localStorage.setItem("share_cfg_v7", "1");
+        localStorage.setItem("share_mode", "sfu");
+        localStorage.setItem("sfu_codec", "auto");
+        localStorage.setItem("sfu_bitrate", "auto");
+        const oldP = localStorage.getItem("sfu_preset") || "";
+        if (oldP === "1080p30" || oldP === "720p60" || oldP === "1080p60") {
+          localStorage.setItem("sfu_preset", oldP);
+        } else if (oldP === "720p30") {
+          localStorage.setItem("sfu_preset", "720p60");
+        } else {
+          localStorage.setItem("sfu_preset", "1080p60");
+        }
+      }
+      const savedMode = localStorage.getItem("share_mode");
+      modeSelect.value = (savedMode === "p2p" || savedMode === "sfu") ? savedMode : "sfu";
+      const savedPreset = localStorage.getItem("sfu_preset");
+      presetSelect.value = PRESETS[savedPreset] ? savedPreset : "1080p60";
+      const savedCodec = localStorage.getItem("sfu_codec");
+      codecSelect.value = (VALID_CODECS.has(savedCodec) && (savedCodec !== "h265" || canH265)) ? savedCodec : "auto";
+      const savedBitrate = localStorage.getItem("sfu_bitrate");
+      if (savedBitrate && Array.from(bitrateSelect.options).some((o) => o.value === savedBitrate)) {
+        bitrateSelect.value = savedBitrate;
+      }
+      const qNode = (params.get("node") || "").toLowerCase();
+      const initNode = NODE_META[qNode] ? qNode : (localStorage.getItem("sfu_node") || "kr");
+      syncNodeSelection(initNode);
+      if (inNode) {
+        inNode.value = NODE_META[qNode] ? qNode : "auto";
+      }
+
+      let roomHintTimer = null;
+      async function probeLoginRoomStatus() {
+        if (!joinRoomHint) return;
+        const rn = (inRoom.value || "").trim();
+        const pw = inPw.value || "";
+        if (!rn || !pw) {
+          joinRoomHint.textContent = "";
+          return;
+        }
+        try {
+          const r = await fetch("/api/room-status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ room: rn, password: pw }),
+          });
+          if (!r.ok) {
+            joinRoomHint.textContent = "";
+            return;
+          }
+          const d = await r.json();
+          if (d && d.activeNode && d.nodes && d.nodes[d.activeNode]) {
+            const st = d.nodes[d.activeNode];
+            const pubTxt = st.publishers > 0 ? `，${st.publishers} 路共享中` : "";
+            joinRoomHint.textContent = `● 检测到「${rn}」当前在 ${st.label} 节点活跃（${st.participants} 人在线${pubTxt}），进入时将自动对齐`;
+          } else {
+            joinRoomHint.textContent = "";
+          }
+        } catch {
+          joinRoomHint.textContent = "";
+        }
+      }
+      function scheduleRoomStatusProbe() {
+        if (roomHintTimer) clearTimeout(roomHintTimer);
+        roomHintTimer = setTimeout(probeLoginRoomStatus, 350);
+      }
+      inRoom.addEventListener("input", scheduleRoomStatusProbe);
+      inPw.addEventListener("input", scheduleRoomStatusProbe);
+      setTimeout(probeLoginRoomStatus, 200);
+      const qTr = (params.get("transport") || "").toLowerCase();
+      syncTransportSelection((qTr === "tcp" || qTr === "auto") ? qTr : (localStorage.getItem("sfu_transport") || "auto"));
+
+      const savedTurbo = localStorage.getItem("share_turbo_mode");
+      if (chkTurbo && turboWrap) {
+        chkTurbo.checked = savedTurbo === "1" || savedTurbo === "true";
+        turboWrap.classList.toggle("active", chkTurbo.checked);
+      }
+
+      const canScreenShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+      if (!canScreenShare) {
+        modeSelect.classList.add("hidden");
+        btnShare.classList.add("hidden");
+        if (turboWrap) turboWrap.classList.add("hidden");
+        presetSelect.classList.add("hidden");
+        codecSelect.classList.add("hidden");
+        bitrateSelect.classList.add("hidden");
+        audioWrap.classList.add("hidden");
+      }
+
+      $("room-chips").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-room]");
+        if (!b) return;
+        inRoom.value = b.dataset.room;
+        scheduleRoomStatusProbe();
+      });
+      btnDismissBanner.onclick = () => roomBanner.classList.add("hidden");
+      btnDismissP2p.onclick = () => p2pBanner.classList.add("hidden");
+
+      let room = null;
+      let currentRoomName = "";
+      let isSharing = false;
+      let isSwitchingMode = false;
+      let localShareMode = null; // null | "p2p" | "sfu"
+      let localMediaStream = null;
+      let localSfuPubs = [];
+      let localPreviewEnabled = false;
+      let lastGlobalRttMs = 120;
+      const remoteDiag = new Map();
+
+      // Anti-throttle: Wake Lock + Web Lock + inaudible AudioContext + Document PiP keepalive
+      let wakeLockSentinel = null;
+      let releaseWebLock = null;
+      let keepAliveAudioCtx = null;
+      let keepAliveOsc = null;
+      let pipWin = null;
+      let pipStatEl = null;
+
+      function startAudioKeepalive() {
+        if (keepAliveAudioCtx) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          const ctx = new AC();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.frequency.value = 20;
+          gain.gain.value = 0.00001;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+          keepAliveAudioCtx = ctx;
+          keepAliveOsc = osc;
+        } catch {}
+      }
+      function stopAudioKeepalive() {
+        try { if (keepAliveOsc) { keepAliveOsc.stop(); keepAliveOsc.disconnect(); } } catch {}
+        try { if (keepAliveAudioCtx) { keepAliveAudioCtx.close().catch(() => {}); } } catch {}
+        keepAliveOsc = null;
+        keepAliveAudioCtx = null;
+      }
+      function closeKeepalivePip() {
+        try { if (pipWin && !pipWin.closed) pipWin.close(); } catch {}
+        pipWin = null;
+        pipStatEl = null;
+      }
+      async function openKeepalivePip() {
+        if (!("documentPictureInPicture" in window)) {
+          showRoomErr("当前浏览器不支持防降权悬浮窗，请将共享标签页拖到副屏保持可见。");
+          return;
+        }
+        try {
+          if (pipWin && !pipWin.closed) { pipWin.focus(); return; }
+          const w = await window.documentPictureInPicture.requestWindow({ width: 300, height: 78 });
+          pipWin = w;
+          w.document.title = "共享保活中";
+          w.document.body.style.cssText = "margin:0;padding:10px 12px;background:#0b0e14;color:#e6edf7;font-family:-apple-system,Segoe UI,Microsoft YaHei,sans-serif;display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;height:100vh;";
+          const left = w.document.createElement("div");
+          left.style.cssText = "display:flex;flex-direction:column;gap:3px;min-width:0;";
+          const title = w.document.createElement("div");
+          title.style.cssText = "font-size:12px;font-weight:600;color:#7ee787;";
+          title.textContent = "● 共享防降权保活中";
+          const stat = w.document.createElement("div");
+          stat.style.cssText = "font-size:11px;color:#b8c7e0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;";
+          stat.textContent = "运行中...";
+          pipStatEl = stat;
+          left.appendChild(title);
+          left.appendChild(stat);
+          const stopBtn = w.document.createElement("button");
+          stopBtn.textContent = "停止";
+          stopBtn.style.cssText = "padding:6px 10px;border-radius:8px;border:1px solid rgba(229,83,75,0.5);background:rgba(229,83,75,0.2);color:#ff8e87;cursor:pointer;font-size:12px;flex-shrink:0;";
+          stopBtn.onclick = () => { setShareState(false); closeKeepalivePip(); };
+          w.document.body.appendChild(left);
+          w.document.body.appendChild(stopBtn);
+          w.addEventListener("pagehide", () => { pipWin = null; pipStatEl = null; });
+        } catch {}
+      }
+
+      async function acquireSessionLocks() {
+        try {
+          if (navigator.wakeLock && navigator.wakeLock.request && !wakeLockSentinel && !document.hidden) {
+            wakeLockSentinel = await navigator.wakeLock.request("screen");
+            wakeLockSentinel.addEventListener("release", () => { wakeLockSentinel = null; });
+          }
+        } catch {}
+        try {
+          if (navigator.locks && navigator.locks.request && !releaseWebLock) {
+            navigator.locks.request("tachancat-share-active", () => new Promise((resolve) => {
+              releaseWebLock = resolve;
+            })).catch(() => {});
+          }
+        } catch {}
+      }
+      function releaseSessionLocks() {
+        stopAudioKeepalive();
+        closeKeepalivePip();
+        try { if (wakeLockSentinel) { wakeLockSentinel.release(); wakeLockSentinel = null; } } catch {}
+        try { if (releaseWebLock) { releaseWebLock(); releaseWebLock = null; } } catch {}
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && room) acquireSessionLocks();
+      });
+
+      // Receiver-side adaptive jitter buffer smoothing to eliminate cross-ocean micro-stutters
+      function applyReceiverSmoothing(receiver, rttMs, isP2P, boostMs = 0) {
+        if (!receiver) return;
+        const rtt = Number(rttMs) || (isP2P ? 50 : 120);
+        let base, cap;
+        if (isP2P) {
+          base = Math.max(40, Math.min(80, Math.round(rtt * 0.35)));
+          cap = 120;
+        } else if (rtt >= 150) {
+          // Cross-ocean / high-RTT relay (US/UK): absorb reordering + single-NACK micro-spikes smoothly
+          base = Math.max(95, Math.min(130, Math.round(rtt * 0.55)));
+          cap = 160;
+        } else {
+          // Nearby relay (KR): keep crisp low-latency responsiveness
+          base = Math.max(60, Math.min(95, Math.round(rtt * 0.45)));
+          cap = 125;
+        }
+        const targetMs = Math.min(cap, base + (boostMs || 0));
+        try {
+          if ("jitterBufferTarget" in receiver && receiver.jitterBufferTarget !== targetMs) {
+            receiver.jitterBufferTarget = targetMs;
+          }
+        } catch {}
+        try {
+          const sec = Number((targetMs / 1000).toFixed(3));
+          if ("playoutDelayHint" in receiver && receiver.playoutDelayHint !== sec) {
+            receiver.playoutDelayHint = sec;
+          }
+        } catch {}
+      } // identity -> { capFps, encFps, encType, lim, ts }
+      let p2pSessionId = null;
+      let pinnedKey = null;
+      let statsTimer = null;
+
+      // participantIdentity -> tile record
+      const tiles = new Map();
+      // viewerIdentity -> { pc, sid, timer, failed, name, prevBytes, prevTs, candType, rtt }
+      const p2pOutbound = new Map();
+      // viewerIdentity -> { sid, list: RTCIceCandidateInit[] }
+      const p2pPendingOutIce = new Map();
+      // sharerIdentity -> { pc, sid, timer, pendingIce, videoTrack, audioTrack, statusText }
+      const p2pInbound = new Map();
+      // `${sharerId}:${sid}` -> RTCIceCandidateInit[]
+      const earlyInboundIce = new Map();
+
+      function randId() {
+        return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      }
+
+      function showRoomErr(msg) {
+        roomBannerText.textContent = msg;
+        roomBanner.classList.remove("hidden");
+      }
+
+      function setConnUI(stateText, dotClass) {
+        connState.textContent = stateText;
+        connDot.className = "dot " + (dotClass || "");
+      }
+
+      function refreshP2pFallbackBanner() {
+        if (!isSharing || localShareMode !== "p2p") {
+          p2pBanner.classList.add("hidden");
+          return;
+        }
+        const failedNames = [];
+        for (const entry of p2pOutbound.values()) {
+          if (entry.failed) failedNames.push(entry.name);
+        }
+        if (failedNames.length > 0 && !isSwitchingMode) {
+          p2pBanner.classList.add("hidden");
+          switchShareMode("sfu").then(() => {
+            showRoomErr(`检测到 ${failedNames.join("、")} 直连受限，已自动切到 ${currentNodeShort} 中转保流畅。`);
+            setTimeout(() => roomBanner.classList.add("hidden"), 5000);
+          }).catch(() => {});
+        } else {
+          p2pBanner.classList.add("hidden");
+        }
+      }
+
+      function updateLayout() {
+        const count = tiles.size;
+        emptyState.classList.toggle("hidden", count > 0);
+        streamGrid.classList.toggle("hidden", count === 0);
+        streamGrid.classList.toggle("single", count === 1);
+        for (const [key, t] of tiles.entries()) {
+          t.el.classList.toggle("pinned", pinnedKey === key);
+          if (t.pinBtn) t.pinBtn.textContent = pinnedKey === key ? "取消置顶" : "置顶放大";
+        }
+      }
+
+      let nativeSelfPreviewEnabled = false;
+      let ownNativeHelperId = null;
+
+      function getNativeOwner(participant) {
+        if (!participant || !participant.metadata) return null;
+        try {
+          const m = JSON.parse(participant.metadata);
+          return (m && typeof m.nativeOf === "string" && m.nativeOf) ? m.nativeOf : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function isOwnNativeHelper(participant) {
+        return !!(room && room.localParticipant && getNativeOwner(participant) === room.localParticipant.identity);
+      }
+
+      function syncOwnNativeSubscription(participant) {
+        if (!participant || !isOwnNativeHelper(participant)) return;
+        ownNativeHelperId = participant.identity;
+        try {
+          for (const pub of participant.trackPublications.values()) {
+            const isAud = pub.kind === LK.Track.Kind.Audio || pub.source === LK.Track.Source.ScreenShareAudio;
+            const wantSub = isAud ? false : !!nativeSelfPreviewEnabled;
+            if (typeof pub.setSubscribed === "function") {
+              pub.setSubscribed(wantSub);
+            }
+          }
+        } catch {}
+        const rec = ensureTile(participant, true, "sfu");
+        if (rec) {
+          rec.isOwnNative = true;
+          if (rec.localPlaceholder) {
+            const titleEl = rec.localPlaceholder.querySelector(".lp-title");
+            const subEl = rec.localPlaceholder.querySelector(".lp-sub");
+            if (titleEl) titleEl.innerHTML = `<span class="dot ok"></span>正在极速共享屏幕（省带宽模式）`;
+            if (subEl) subEl.textContent = "已停止本机回拉自身画面，避免多占一份服务器带宽与画面套娃。观众端正常观看。";
+            const btns = rec.localPlaceholder.querySelectorAll("button");
+            if (btns[0]) {
+              btns[0].textContent = "开启回看预览";
+              btns[0].onclick = () => {
+                nativeSelfPreviewEnabled = true;
+                syncOwnNativeSubscription(participant);
+              };
+            }
+            if (btns[1]) btns[1].classList.add("hidden");
+            rec.localPlaceholder.classList.toggle("hidden", !!nativeSelfPreviewEnabled);
+          }
+          if (rec.previewBtn) {
+            rec.previewBtn.textContent = nativeSelfPreviewEnabled ? "关闭回看" : "开启回看";
+            rec.previewBtn.onclick = () => {
+              nativeSelfPreviewEnabled = !nativeSelfPreviewEnabled;
+              syncOwnNativeSubscription(participant);
+            };
+          }
+          if (!nativeSelfPreviewEnabled) {
+            clearVideoFromTile(rec);
+          }
+        }
+      }
+
+      function renderMembers() {
+        if (!room) return;
+        const all = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
+        const presentIds = new Set(all.map((p) => p.identity));
+        const helperByOwner = new Map();
+        for (const p of all) {
+          const owner = getNativeOwner(p);
+          if (owner && presentIds.has(owner)) {
+            helperByOwner.set(owner, p);
+          }
+        }
+        const visible = all.filter((p) => {
+          const owner = getNativeOwner(p);
+          return !(owner && presentIds.has(owner));
+        });
+        memberBar.innerHTML = `<span>在线成员 (${visible.length})：</span>`;
+        for (const p of visible) {
+          const item = document.createElement("span");
+          item.className = "member";
+          const isMe = p.identity === room.localParticipant.identity;
+          const helper = helperByOwner.get(p.identity);
+          const tile = tiles.get(p.identity) || (helper ? tiles.get(helper.identity) : null);
+          const hasHelperShare = !!(helper && (tile || helper.trackPublications.size > 0));
+          item.textContent = (p.name || p.identity) + (isMe ? " (你)" : "");
+          if (hasHelperShare || (isMe && nativeActive)) {
+            const tag = document.createElement("span");
+            tag.className = "live sfu";
+            tag.textContent = "⚡ 极速共享";
+            item.appendChild(tag);
+          } else if (tile) {
+            const tag = document.createElement("span");
+            tag.className = "live" + (tile.mode === "sfu" ? " sfu" : "");
+            tag.textContent = tile.mode === "p2p" ? "P2P 共享" : "SFU 共享";
+            item.appendChild(tag);
+          }
+          memberBar.appendChild(item);
+        }
+      }
+
+      function setTileModeBadge(rec, mode) {
+        rec.mode = mode;
+        if (!rec.modeBadgeEl) return;
+        if (mode === "p2p") {
+          rec.modeBadgeEl.textContent = "P2P";
+          rec.modeBadgeEl.className = "badge mode-p2p";
+        } else {
+          rec.modeBadgeEl.textContent = "SFU";
+          rec.modeBadgeEl.className = "badge mode-sfu";
+        }
+      }
+
+      function ensureTile(participant, isLocal, mode = "sfu") {
+        const key = participant.identity;
+        if (tiles.has(key)) {
+          const existing = tiles.get(key);
+          setTileModeBadge(existing, mode);
+          return existing;
+        }
+
+        const el = document.createElement("div");
+        el.className = "tile";
+        if ("ontouchstart" in window) el.classList.add("touch");
+
+        const videoEl = document.createElement("video");
+        videoEl.autoplay = true;
+        videoEl.playsInline = true;
+        videoEl.muted = true; // video element stays muted; audio goes through dedicated audioEl
+        el.appendChild(videoEl);
+
+        const top = document.createElement("div");
+        top.className = "tile-top";
+        const metaGroup = document.createElement("div");
+        metaGroup.className = "tile-meta-group";
+        const metaEl = document.createElement("span");
+        metaEl.className = "badge";
+        metaEl.textContent = (participant.name || key) + (isLocal ? " · 你的共享预览" : " 的屏幕");
+        const modeBadgeEl = document.createElement("span");
+        metaGroup.appendChild(metaEl);
+        metaGroup.appendChild(modeBadgeEl);
+
+        const statsEl = document.createElement("span");
+        statsEl.className = "badge stats";
+        statsEl.textContent = mode === "p2p" && !isLocal ? "P2P 建连中..." : "准备中...";
+        top.appendChild(metaGroup);
+        top.appendChild(statsEl);
+        el.appendChild(top);
+
+        const bar = document.createElement("div");
+        bar.className = "tile-bar";
+
+        const leftCtrl = document.createElement("div");
+        leftCtrl.className = "tile-controls";
+        let audioEl = null;
+        let muteBtn = null;
+        let volInput = null;
+        if (!isLocal) {
+          audioEl = document.createElement("audio");
+          audioEl.autoplay = true;
+          el.appendChild(audioEl);
+
+          muteBtn = document.createElement("button");
+          muteBtn.type = "button";
+          muteBtn.className = "tile-btn hidden";
+          muteBtn.textContent = "🔊 声音";
+          volInput = document.createElement("input");
+          volInput.type = "range";
+          volInput.min = "0";
+          volInput.max = "1";
+          volInput.step = "0.05";
+          volInput.value = "0.85";
+          volInput.className = "vol hidden";
+          audioEl.volume = 0.85;
+
+          muteBtn.onclick = () => {
+            audioEl.muted = !audioEl.muted;
+            muteBtn.textContent = audioEl.muted ? "🔇 已静音" : "🔊 声音";
+          };
+          volInput.oninput = () => {
+            audioEl.volume = parseFloat(volInput.value);
+            if (audioEl.volume > 0 && audioEl.muted) {
+              audioEl.muted = false;
+              muteBtn.textContent = "🔊 声音";
+            }
+          };
+          leftCtrl.appendChild(muteBtn);
+          leftCtrl.appendChild(volInput);
+        } else {
+          const previewBtn = document.createElement("button");
+          previewBtn.type = "button";
+          previewBtn.className = "tile-btn";
+          previewBtn.textContent = localPreviewEnabled ? "隐藏预览（省显卡）" : "显示本地预览";
+          previewBtn.onclick = () => setLocalPreviewEnabled(!localPreviewEnabled);
+          leftCtrl.appendChild(previewBtn);
+          el._previewBtn = previewBtn;
+        }
+
+        const rightCtrl = document.createElement("div");
+        rightCtrl.className = "tile-controls";
+
+        const pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        pinBtn.className = "tile-btn";
+        pinBtn.textContent = "置顶放大";
+        pinBtn.onclick = () => {
+          pinnedKey = pinnedKey === key ? null : key;
+          updateLayout();
+        };
+
+        const pipBtn = document.createElement("button");
+        pipBtn.type = "button";
+        pipBtn.className = "tile-btn";
+        pipBtn.textContent = "画中画";
+        if (!document.pictureInPictureEnabled) pipBtn.classList.add("hidden");
+        pipBtn.onclick = async () => {
+          try {
+            if (document.pictureInPictureElement === videoEl) {
+              await document.exitPictureInPicture();
+            } else {
+              await videoEl.requestPictureInPicture();
+            }
+          } catch {}
+        };
+
+        const fsBtn = document.createElement("button");
+        fsBtn.type = "button";
+        fsBtn.className = "tile-btn";
+        fsBtn.textContent = "全屏";
+        const toggleFs = async () => {
+          try {
+            if (document.fullscreenElement === el) await document.exitFullscreen();
+            else await el.requestFullscreen();
+          } catch {}
+        };
+        fsBtn.onclick = toggleFs;
+        videoEl.ondblclick = toggleFs;
+
+        rightCtrl.appendChild(pinBtn);
+        rightCtrl.appendChild(pipBtn);
+        rightCtrl.appendChild(fsBtn);
+
+        bar.appendChild(leftCtrl);
+        bar.appendChild(rightCtrl);
+        el.appendChild(bar);
+        streamGrid.appendChild(el);
+
+        let localPlaceholder = null;
+        let localStatEl = null;
+        if (isLocal) {
+          localPlaceholder = document.createElement("div");
+          localPlaceholder.className = "local-placeholder" + (localPreviewEnabled ? " hidden" : "");
+          localPlaceholder.innerHTML = `<div class="lp-title"><span class="dot ok"></span>正在共享屏幕（省资源模式）</div>
+            <div class="lp-sub">已默认隐藏本地预览以节省显卡性能、避免高负载掉帧与画面套娃。观众端正常观看。</div>`;
+          localStatEl = document.createElement("div");
+          localStatEl.className = "lp-stat";
+          localStatEl.textContent = "准备中...";
+          const lpBtns = document.createElement("div");
+          lpBtns.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;justify-content:center;";
+          const showBtn = document.createElement("button");
+          showBtn.type = "button";
+          showBtn.className = "btn";
+          showBtn.textContent = "显示本地预览";
+          showBtn.onclick = () => setLocalPreviewEnabled(true);
+          lpBtns.appendChild(showBtn);
+          if ("documentPictureInPicture" in window) {
+            const pipKeepBtn = document.createElement("button");
+            pipKeepBtn.type = "button";
+            pipKeepBtn.className = "btn btn-primary";
+            pipKeepBtn.title = "打开极小置顶状态条，阻止游戏/Unity盖住浏览器时 Chrome 降权掉帧";
+            pipKeepBtn.textContent = "防降权悬浮窗";
+            pipKeepBtn.onclick = () => openKeepalivePip();
+            lpBtns.appendChild(pipKeepBtn);
+          }
+          localPlaceholder.appendChild(localStatEl);
+          localPlaceholder.appendChild(lpBtns);
+          el.appendChild(localPlaceholder);
+        }
+
+        const rec = {
+          el, videoEl, audioEl, muteBtn, volInput, pinBtn, metaEl, modeBadgeEl, statsEl,
+          localPlaceholder, localStatEl, previewBtn: el._previewBtn || null,
+          mode, videoKind: null, videoTrack: null, audioKind: null, audioTrack: null,
+          p2pPc: null, isLocal,
+          name: participant.name || key,
+          prevBytes: 0, prevTs: 0, prevLost: 0, prevPkts: 0,
+          prevFreezes: 0, prevNacks: 0, prevJbDelay: 0, prevJbEmitted: 0,
+          jitterBoostMs: 0, cleanRecvPolls: 0,
+        };
+        setTileModeBadge(rec, mode);
+        tiles.set(key, rec);
+        updateLayout();
+        renderMembers();
+        return rec;
+      }
+
+      function removeTileIfEmpty(key) {
+        const rec = tiles.get(key);
+        if (!rec) return;
+        const hasPendingP2p = !rec.isLocal && p2pInbound.has(key);
+        if (!rec.videoTrack && !rec.audioTrack && !hasPendingP2p) {
+          rec.el.remove();
+          tiles.delete(key);
+          if (pinnedKey === key) pinnedKey = null;
+          updateLayout();
+          renderMembers();
+        }
+      }
+
+      function clearVideoFromTile(rec) {
+        if (!rec.videoTrack) return;
+        if (rec.videoKind === "lk") {
+          try { rec.videoTrack.detach(rec.videoEl); } catch {}
+        } else {
+          rec.videoEl.srcObject = null;
+        }
+        rec.videoTrack = null;
+        rec.videoKind = null;
+      }
+
+      function clearAudioFromTile(rec) {
+        if (!rec.audioTrack) return;
+        if (rec.audioEl) {
+          if (rec.audioKind === "lk") {
+            try { rec.audioTrack.detach(rec.audioEl); } catch {}
+          } else {
+            rec.audioEl.srcObject = null;
+          }
+          rec.muteBtn.classList.add("hidden");
+          rec.volInput.classList.add("hidden");
+        }
+        rec.audioTrack = null;
+        rec.audioKind = null;
+      }
+
+      function syncLocalPreviewElement(rec) {
+        if (!rec || !rec.isLocal) return;
+        if (rec.localPlaceholder) rec.localPlaceholder.classList.toggle("hidden", localPreviewEnabled);
+        if (rec.previewBtn) rec.previewBtn.textContent = localPreviewEnabled ? "隐藏预览（省显卡）" : "显示本地预览";
+        if (!rec.videoTrack) return;
+        if (localPreviewEnabled) {
+          if (rec.videoKind === "p2p") {
+            rec.videoEl.srcObject = new MediaStream([rec.videoTrack]);
+            rec.videoEl.play().catch(() => {});
+          } else {
+            try { rec.videoTrack.attach(rec.videoEl); } catch {}
+          }
+        } else {
+          if (rec.videoKind === "lk") {
+            try { rec.videoTrack.detach(rec.videoEl); } catch {}
+          }
+          rec.videoEl.srcObject = null;
+        }
+      }
+
+      function setLocalPreviewEnabled(enable) {
+        localPreviewEnabled = !!enable;
+        if (!room) return;
+        const rec = tiles.get(room.localParticipant.identity);
+        if (rec && rec.isLocal) syncLocalPreviewElement(rec);
+      }
+
+      function attachVideo(participant, track, isLocal, mode = "sfu", p2pPc = null) {
+        const rec = ensureTile(participant, isLocal, mode);
+        if (rec.videoTrack && (rec.videoKind !== (mode === "p2p" ? "p2p" : "lk") || rec.videoTrack !== track)) {
+          clearVideoFromTile(rec);
+        }
+        setTileModeBadge(rec, mode);
+        rec.videoKind = mode === "p2p" ? "p2p" : "lk";
+        rec.videoTrack = track;
+        rec.p2pPc = mode === "p2p" ? p2pPc : null;
+        if (isLocal) {
+          syncLocalPreviewElement(rec);
+        } else if (mode === "p2p") {
+          rec.videoEl.srcObject = new MediaStream([track]);
+          rec.videoEl.play().catch(() => {});
+          if (p2pPc) {
+            const rcv = p2pPc.getReceivers().find((r) => r.track === track || (r.track && r.track.kind === "video"));
+            applyReceiverSmoothing(rcv, lastGlobalRttMs, true, rec.jitterBoostMs);
+          }
+        } else {
+          track.attach(rec.videoEl);
+          if (track && track.receiver) {
+            applyReceiverSmoothing(track.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
+          }
+        }
+        rec.prevBytes = 0; rec.prevTs = 0; rec.prevLost = 0; rec.prevPkts = 0;
+        rec.prevFreezes = 0; rec.cleanRecvPolls = 0;
+        renderMembers();
+      }
+
+      function detachVideo(participant, track, mode = "sfu") {
+        const rec = tiles.get(participant.identity);
+        if (!rec) return;
+        const expectedKind = mode === "p2p" ? "p2p" : "lk";
+        if (rec.videoKind !== expectedKind) return;
+        if (track && rec.videoTrack && rec.videoTrack !== track) return;
+        clearVideoFromTile(rec);
+        removeTileIfEmpty(participant.identity);
+      }
+
+      function attachAudio(participant, track, mode = "sfu") {
+        const rec = ensureTile(participant, false, mode);
+        if (rec.audioTrack && (rec.audioKind !== (mode === "p2p" ? "p2p" : "lk") || rec.audioTrack !== track)) {
+          clearAudioFromTile(rec);
+        }
+        rec.audioKind = mode === "p2p" ? "p2p" : "lk";
+        rec.audioTrack = track;
+        if (rec.audioEl) {
+          if (mode === "p2p") {
+            rec.audioEl.srcObject = new MediaStream([track]);
+          } else {
+            track.attach(rec.audioEl);
+            if (track && track.receiver) {
+              applyReceiverSmoothing(track.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
+            }
+          }
+          rec.muteBtn.classList.remove("hidden");
+          rec.volInput.classList.remove("hidden");
+          rec.audioEl.play().catch(() => {
+            audioBanner.classList.remove("hidden");
+          });
+        }
+      }
+
+      function detachAudio(participant, track, mode = "sfu") {
+        const rec = tiles.get(participant.identity);
+        if (!rec) return;
+        const expectedKind = mode === "p2p" ? "p2p" : "lk";
+        if (rec.audioKind !== expectedKind) return;
+        if (track && rec.audioTrack && rec.audioTrack !== track) return;
+        clearAudioFromTile(rec);
+        removeTileIfEmpty(participant.identity);
+      }
+
+      // ---- P2P Signaling over LiveKit DataChannel ----
+      async function sendSig(payload, destinationIdentities = null) {
+        if (!room || room.state !== LK.ConnectionState.Connected) return;
+        try {
+          const bytes = encoder.encode(JSON.stringify(payload));
+          const opts = { reliable: true, topic: P2P_TOPIC };
+          if (destinationIdentities && destinationIdentities.length) {
+            opts.destinationIdentities = destinationIdentities;
+          }
+          await room.localParticipant.publishData(bytes, opts);
+        } catch {}
+      }
+
+      function applyCodecPreference(pc, codec) {
+        try {
+          const caps =
+            (RTCRtpSender.getCapabilities && RTCRtpSender.getCapabilities("video")) ||
+            (RTCRtpReceiver.getCapabilities && RTCRtpReceiver.getCapabilities("video"));
+          if (!caps || !caps.codecs || !caps.codecs.length) return;
+          const mimeMap = { h264: "video/h264", h265: "video/h265", vp9: "video/vp9", av1: "video/av1", vp8: "video/vp8" };
+          const wantedMime = mimeMap[codec] || "video/h264";
+          const preferred = [];
+          const rest = [];
+          for (const c of caps.codecs) {
+            if (c.mimeType.toLowerCase() === wantedMime) preferred.push(c);
+            else rest.push(c);
+          }
+          if (!preferred.length) return;
+          const ordered = reorderH264Capabilities([...preferred, ...rest]);
+          for (const tr of pc.getTransceivers()) {
+            if (tr.sender && tr.sender.track && tr.sender.track.kind === "video" && tr.setCodecPreferences) {
+              tr.setCodecPreferences(ordered);
+            }
+          }
+        } catch {}
+      }
+
+      async function applyTrackConstraints(vTrack, preset) {
+        if (!vTrack || vTrack.readyState !== "live") return;
+        try { vTrack.contentHint = preset.hint; } catch {}
+        if (!vTrack.applyConstraints) return;
+        const targetCaptureFps = Math.max(60, preset.fps);
+        try {
+          await vTrack.applyConstraints({
+            width: { ideal: preset.width, max: preset.width },
+            height: { ideal: preset.height, max: preset.height },
+            frameRate: { ideal: targetCaptureFps },
+          });
+        } catch {
+          try {
+            await vTrack.applyConstraints({
+              width: { ideal: preset.width },
+              height: { ideal: preset.height },
+              frameRate: { ideal: targetCaptureFps },
+            });
+          } catch {}
+        }
+      }
+
+      function classifyEncoderImpl(impl) {
+        if (!impl || typeof impl !== "string") return "";
+        if (/openh264/i.test(impl)) return "软编(OpenH264)";
+        if (/libvpx/i.test(impl)) return "软编(libvpx)";
+        if (/libaom/i.test(impl)) return "软编(libaom)";
+        if (/ffmpeg|software/i.test(impl)) return "软编";
+        if (/d3d12|mediafoundation|nvenc|videotoolbox|vaapi|externalencoder/i.test(impl)) return "硬编(GPU)";
+        return "硬编";
+      }
+
+      function formatLimitReason(reason) {
+        if (reason === "cpu") return "CPU瓶颈";
+        if (reason === "bandwidth") return "带宽瓶颈";
+        if (reason === "other") return "编码限速";
+        return "";
+      }
+
+      function formatDiagSuffix(diag) {
+        if (!diag) return "";
+        const extra = [];
+        if (diag.capFps) extra.push(`采集${diag.capFps}`);
+        if (diag.encType) extra.push(diag.encType);
+        if (diag.lim) extra.push(diag.lim);
+        return extra.length ? " · " + extra.join(" · ") : "";
+      }
+
+      function computeStartBitrateKbps(preset) {
+        const brKbps = Math.round((preset && preset.bitrate ? preset.bitrate : 8_000_000) / 1000);
+        return Math.min(6000, Math.max(2000, Math.round(brKbps * 0.4)));
+      }
+
+      async function applySenderPreset(sender, preset) {
+        if (!sender) return false;
+        const tryApply = async (degVal) => {
+          const params = sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          for (const enc of params.encodings) {
+            enc.maxBitrate = preset.bitrate;
+            enc.maxFramerate = preset.fps;
+            enc.scaleResolutionDownBy = 1.0;
+            enc.priority = "high";
+            enc.networkPriority = "high";
+          }
+          params.degradationPreference = degVal;
+          await sender.setParameters(params);
+        };
+        try {
+          await tryApply(preset.deg);
+          return true;
+        } catch {
+          if (preset.deg === "maintain-framerate-and-resolution") {
+            try {
+              await tryApply("maintain-framerate");
+              return true;
+            } catch {}
+          }
+          return false;
+        }
+      }
+
+      async function applyVideoBitrate(pc, preset) {
+        try {
+          const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+          return await applySenderPreset(sender, preset);
+        } catch {
+          return false;
+        }
+      }
+
+      function getActiveSfuVideoPub() {
+        if (!room) return null;
+        const fromList = localSfuPubs.find((pub) => pub && pub.source === LK.Track.Source.ScreenShare && pub.track);
+        if (fromList) return fromList;
+        for (const pub of room.localParticipant.trackPublications.values()) {
+          if (pub && pub.source === LK.Track.Source.ScreenShare && pub.track) return pub;
+        }
+        return null;
+      }
+
+      function getActiveSfuVideoSender(vTrack) {
+        const pub = getActiveSfuVideoPub();
+        if (pub && pub.track && pub.track.sender) return pub.track.sender;
+        const pc = room?.engine?.pcManager?.publisher?.pc;
+        if (!pc) return null;
+        return (
+          pc.getSenders().find((s) => s.track && vTrack && s.track === vTrack) ||
+          pc.getSenders().find((s) => s.track && s.track.kind === "video") ||
+          null
+        );
+      }
+
+      function closeOutboundP2P(viewerId) {
+        const entry = p2pOutbound.get(viewerId);
+        if (entry) {
+          if (entry.timer) clearTimeout(entry.timer);
+          try { entry.pc.close(); } catch {}
+          p2pOutbound.delete(viewerId);
+        }
+        p2pPendingOutIce.delete(viewerId);
+      }
+
+      function closeAllOutboundP2P() {
+        for (const vid of Array.from(p2pOutbound.keys())) {
+          closeOutboundP2P(vid);
+        }
+        p2pPendingOutIce.clear();
+        refreshP2pFallbackBanner();
+      }
+
+      function closeInboundP2P(sharerId, removeTile = true) {
+        const entry = p2pInbound.get(sharerId);
+        if (entry) {
+          if (entry.timer) clearTimeout(entry.timer);
+          try { entry.pc.close(); } catch {}
+          p2pInbound.delete(sharerId);
+        }
+        if (removeTile) {
+          const rec = tiles.get(sharerId);
+          if (rec && rec.mode === "p2p" && !rec.isLocal) {
+            clearVideoFromTile(rec);
+            clearAudioFromTile(rec);
+            rec.p2pPc = null;
+            removeTileIfEmpty(sharerId);
+          }
+        }
+      }
+
+      function closeAllInboundP2P() {
+        for (const sid of Array.from(p2pInbound.keys())) {
+          closeInboundP2P(sid, true);
+        }
+        earlyInboundIce.clear();
+      }
+
+      async function createOutboundP2P(viewerId) {
+        if (!room || !isSharing || localShareMode !== "p2p" || !localMediaStream || !p2pSessionId) return;
+        const remoteP = room.remoteParticipants.get(viewerId);
+        if (!remoteP) return;
+
+        const existing = p2pOutbound.get(viewerId);
+        if (existing && existing.sid === p2pSessionId &&
+            existing.pc.connectionState !== "failed" && existing.pc.connectionState !== "closed") {
+          return;
+        }
+        closeOutboundP2P(viewerId);
+
+        const sid = p2pSessionId;
+        const p = effectivePreset(presetSelect.value);
+        const codec = resolveCodec();
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        pc._isP2P = true;
+
+        const entry = {
+          pc, sid, timer: null, failed: false,
+          name: remoteP.name || viewerId,
+          prevBytes: 0, prevTs: 0, candType: "", rtt: null,
+        };
+        p2pOutbound.set(viewerId, entry);
+
+        for (const track of localMediaStream.getTracks()) {
+          if (track.readyState === "live") {
+            pc.addTrack(track, localMediaStream);
+          }
+        }
+        applyCodecPreference(pc, codec);
+
+        pc.onicecandidate = (ev) => {
+          if (!ev.candidate || p2pSessionId !== sid) return;
+          sendSig({
+            t: "p2p-ice",
+            sid,
+            role: "sharer",
+            candidate: ev.candidate.toJSON(),
+          }, [viewerId]);
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (p2pOutbound.get(viewerId) !== entry) return;
+          const st = pc.connectionState;
+          if (st === "connected") {
+            if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+            entry.failed = false;
+            const curPreset = effectivePreset(presetSelect.value);
+            applyVideoBitrate(pc, curPreset);
+            refreshP2pFallbackBanner();
+          } else if (st === "failed") {
+            if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+            entry.failed = true;
+            refreshP2pFallbackBanner();
+          }
+        };
+
+        entry.timer = setTimeout(() => {
+          if (p2pOutbound.get(viewerId) !== entry) return;
+          if (pc.connectionState !== "connected") {
+            entry.failed = true;
+            refreshP2pFallbackBanner();
+          }
+        }, P2P_TIMEOUT_MS);
+
+        try {
+          const offer = await pc.createOffer();
+          if (p2pOutbound.get(viewerId) !== entry) return;
+          await pc.setLocalDescription(offer);
+          await applyVideoBitrate(pc, p);
+          await sendSig({
+            t: "p2p-offer",
+            sid,
+            sdp: pc.localDescription.sdp,
+          }, [viewerId]);
+        } catch (err) {
+          entry.failed = true;
+          refreshP2pFallbackBanner();
+        }
+      }
+
+      async function handleIncomingOffer(sharerParticipant, msg) {
+        if (!room || !sharerParticipant || !msg.sid || !msg.sdp) return;
+        const sharerId = sharerParticipant.identity;
+
+        const existing = p2pInbound.get(sharerId);
+        if (existing && existing.sid === msg.sid &&
+            existing.pc.connectionState !== "failed" && existing.pc.connectionState !== "closed") {
+          return;
+        }
+        closeInboundP2P(sharerId, false);
+
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        pc._isP2P = true;
+        const entry = {
+          pc,
+          sid: msg.sid,
+          timer: null,
+          pendingIce: [],
+          videoTrack: null,
+          audioTrack: null,
+          statusText: "P2P 建连中...",
+        };
+        p2pInbound.set(sharerId, entry);
+
+        const rec = ensureTile(sharerParticipant, false, "p2p");
+        rec.p2pPc = pc;
+        rec.statsEl.textContent = "P2P 建连中...";
+        rec.statsEl.classList.remove("warn");
+
+        pc.ontrack = (ev) => {
+          if (p2pInbound.get(sharerId) !== entry) return;
+          const track = ev.track;
+          if (track.kind === "video") {
+            entry.videoTrack = track;
+            attachVideo(sharerParticipant, track, false, "p2p", pc);
+          } else if (track.kind === "audio") {
+            entry.audioTrack = track;
+            attachAudio(sharerParticipant, track, "p2p");
+          }
+        };
+
+        pc.onicecandidate = (ev) => {
+          if (!ev.candidate || p2pInbound.get(sharerId) !== entry) return;
+          sendSig({
+            t: "p2p-ice",
+            sid: msg.sid,
+            role: "viewer",
+            candidate: ev.candidate.toJSON(),
+          }, [sharerId]);
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (p2pInbound.get(sharerId) !== entry) return;
+          const st = pc.connectionState;
+          if (st === "connected") {
+            if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+            entry.statusText = "";
+          } else if (st === "failed") {
+            if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+            entry.statusText = "P2P 连接失败 · 可请对方切 SFU";
+            sendSig({ t: "p2p-fail", sid: msg.sid, reason: "ice-failed" }, [sharerId]);
+          } else if (st === "disconnected") {
+            entry.statusText = "P2P 波动中...";
+          }
+        };
+
+        entry.timer = setTimeout(() => {
+          if (p2pInbound.get(sharerId) !== entry) return;
+          if (pc.connectionState !== "connected") {
+            entry.statusText = "P2P 打洞超时 · 可请对方切 SFU";
+            sendSig({ t: "p2p-fail", sid: msg.sid, reason: "timeout" }, [sharerId]);
+          }
+        }, P2P_TIMEOUT_MS);
+
+        try {
+          await pc.setRemoteDescription({ type: "offer", sdp: msg.sdp });
+          if (p2pInbound.get(sharerId) !== entry) return;
+
+          // Flush any early ICE candidates
+          const earlyKey = `${sharerId}:${msg.sid}`;
+          const earlyList = earlyInboundIce.get(earlyKey) || [];
+          earlyInboundIce.delete(earlyKey);
+          for (const cand of [...earlyList, ...entry.pendingIce]) {
+            try { await pc.addIceCandidate(cand); } catch {}
+          }
+          entry.pendingIce = [];
+
+          const answer = await pc.createAnswer();
+          if (p2pInbound.get(sharerId) !== entry) return;
+          await pc.setLocalDescription(answer);
+          await sendSig({
+            t: "p2p-answer",
+            sid: msg.sid,
+            sdp: pc.localDescription.sdp,
+          }, [sharerId]);
+        } catch (err) {
+          entry.statusText = "P2P 协商失败 · 可请对方切 SFU";
+          sendSig({ t: "p2p-fail", sid: msg.sid, reason: "sdp-error" }, [sharerId]);
+        }
+      }
+
+      async function handleIncomingAnswer(viewerParticipant, msg) {
+        if (!viewerParticipant || !msg.sid || !msg.sdp) return;
+        const vid = viewerParticipant.identity;
+        const entry = p2pOutbound.get(vid);
+        if (!entry || entry.sid !== msg.sid) return;
+        if (entry.pc.signalingState !== "have-local-offer") return;
+
+        try {
+          await entry.pc.setRemoteDescription({ type: "answer", sdp: msg.sdp });
+          const pending = p2pPendingOutIce.get(vid);
+          if (pending && pending.sid === msg.sid) {
+            for (const cand of pending.list) {
+              try { await entry.pc.addIceCandidate(cand); } catch {}
+            }
+          }
+          p2pPendingOutIce.delete(vid);
+        } catch {
+          entry.failed = true;
+          refreshP2pFallbackBanner();
+        }
+      }
+
+      async function handleIncomingIce(fromParticipant, msg) {
+        if (!fromParticipant || !msg.sid || !msg.candidate) return;
+        const fromId = fromParticipant.identity;
+
+        if (msg.role === "sharer") {
+          const entry = p2pInbound.get(fromId);
+          if (!entry || entry.sid !== msg.sid) {
+            const earlyKey = `${fromId}:${msg.sid}`;
+            const list = earlyInboundIce.get(earlyKey) || [];
+            if (list.length < 64) list.push(msg.candidate);
+            earlyInboundIce.set(earlyKey, list);
+            return;
+          }
+          if (entry.pc.remoteDescription) {
+            try { await entry.pc.addIceCandidate(msg.candidate); } catch {}
+          } else {
+            entry.pendingIce.push(msg.candidate);
+          }
+        } else if (msg.role === "viewer") {
+          const entry = p2pOutbound.get(fromId);
+          if (!entry || entry.sid !== msg.sid) return;
+          if (entry.pc.remoteDescription) {
+            try { await entry.pc.addIceCandidate(msg.candidate); } catch {}
+          } else {
+            let pending = p2pPendingOutIce.get(fromId);
+            if (!pending || pending.sid !== msg.sid) {
+              pending = { sid: msg.sid, list: [] };
+              p2pPendingOutIce.set(fromId, pending);
+            }
+            pending.list.push(msg.candidate);
+          }
+        }
+      }
+
+      function handleSignalMessage(payload, participant, topic) {
+        if (topic && topic !== P2P_TOPIC) return;
+        if (!participant || !room || participant.identity === room.localParticipant.identity) return;
+        let msg = null;
+        try {
+          msg = JSON.parse(decoder.decode(payload));
+        } catch {
+          return;
+        }
+        if (!msg || !msg.t) return;
+
+        if (msg.t === "p2p-need") {
+          if (isSharing && localShareMode === "p2p" && localMediaStream) {
+            createOutboundP2P(participant.identity);
+          }
+        } else if (msg.t === "p2p-offer") {
+          handleIncomingOffer(participant, msg);
+        } else if (msg.t === "p2p-answer") {
+          handleIncomingAnswer(participant, msg);
+        } else if (msg.t === "p2p-ice") {
+          handleIncomingIce(participant, msg);
+        } else if (msg.t === "p2p-stop") {
+          const entry = p2pInbound.get(participant.identity);
+          if (!entry || !msg.sid || entry.sid === msg.sid) {
+            closeInboundP2P(participant.identity, true);
+          }
+        } else if (msg.t === "p2p-fail") {
+          const entry = p2pOutbound.get(participant.identity);
+          if (entry && (!msg.sid || entry.sid === msg.sid)) {
+            entry.failed = true;
+            refreshP2pFallbackBanner();
+          }
+        } else if (msg.t === "enc-diag") {
+          remoteDiag.set(participant.identity, {
+            capFps: msg.capFps || 0,
+            encType: msg.encType || "",
+            lim: msg.lim || "",
+            ts: Date.now(),
+          });
+        } else if (msg.t === "node-switch") {
+          const target = typeof msg.node === "string" ? msg.node.toLowerCase() : "";
+          if (target && NODE_META[target] && target !== currentNode && !isSwitchingMode) {
+            const who = msg.by || participant.name || "房间成员";
+            showRoomErr(`${who} 已将房间切换至「${NODE_META[target].shortLabel}」节点，正在同步跟随...`);
+            reconnectWithSettings(target, currentTransport, false);
+          }
+        }
+      }
+
+      function candidateLabel(type) {
+        if (type === "host") return "局域网直连";
+        if (type === "srflx" || type === "prflx") return "公网直连";
+        if (type === "relay") return "中继";
+        return type || "";
+      }
+
+      // ---- Telemetry Polling ----
+      async function pollStats() {
+        if (!room) return;
+        let globalProto = "";
+        let globalRtt = null;
+
+        try {
+          const pcs = [];
+          if (room.engine?.pcManager?.publisher?.pc) pcs.push(room.engine.pcManager.publisher.pc);
+          if (room.engine?.pcManager?.subscriber?.pc) pcs.push(room.engine.pcManager.subscriber.pc);
+          for (const pc of pcs) {
+            const st = await pc.getStats();
+            const candidates = new Map();
+            let activePair = null;
+            st.forEach((r) => {
+              if (r.type === "local-candidate" || r.type === "remote-candidate") candidates.set(r.id, r);
+              if (r.type === "candidate-pair" && (r.nominated || r.state === "succeeded")) activePair = r;
+            });
+            if (activePair) {
+              const rc = candidates.get(activePair.remoteCandidateId);
+              if (rc && rc.protocol) globalProto = rc.protocol.toUpperCase();
+              if (typeof activePair.currentRoundTripTime === "number") {
+                globalRtt = Math.round(activePair.currentRoundTripTime * 1000);
+              }
+            }
+          }
+        } catch {}
+
+        if (globalRtt !== null) lastGlobalRttMs = globalRtt;
+        if (globalProto || globalRtt !== null) {
+          const modeTag = currentTransport === "tcp" ? " (强制TCP)" : "";
+          netPill.textContent = `${currentNodeShort}节点: ${globalProto || "WebRTC"}${globalRtt !== null ? " · " + globalRtt + " ms" : ""}${modeTag}`;
+        }
+
+        for (const [key, rec] of tiles.entries()) {
+          let w = rec.videoEl.videoWidth || 0;
+          let h = rec.videoEl.videoHeight || 0;
+
+          // Case 1: Local P2P sharer preview
+          if (rec.isLocal && rec.mode === "p2p") {
+            let totalMbps = 0;
+            let hasMbps = false;
+            let fps = 0;
+            let connected = 0;
+            let totalPeers = p2pOutbound.size;
+            let failedPeers = 0;
+
+            for (const entry of p2pOutbound.values()) {
+              if (entry.pc.connectionState === "connected") connected++;
+              if (entry.failed) failedPeers++;
+              try {
+                const st = await entry.pc.getStats();
+                st.forEach((r) => {
+                  if (r.type === "outbound-rtp" && r.kind === "video") {
+                    if (r.framesPerSecond) fps = Math.max(fps, Math.round(r.framesPerSecond));
+                    if (entry.prevTs && r.timestamp > entry.prevTs) {
+                      const dt = (r.timestamp - entry.prevTs) / 1000;
+                      const db = (r.bytesSent || 0) - entry.prevBytes;
+                      if (dt > 0 && db >= 0) {
+                        totalMbps += db * 8 / dt / 1_000_000;
+                        hasMbps = true;
+                      }
+                    }
+                    entry.prevBytes = r.bytesSent || 0;
+                    entry.prevTs = r.timestamp;
+                  }
+                });
+              } catch {}
+            }
+
+            let lw = w, lh = h;
+            if ((!lw || !lh) && localMediaStream) {
+              const vt = localMediaStream.getVideoTracks()[0];
+              const st = vt && vt.getSettings ? vt.getSettings() : null;
+              if (st && st.width && st.height) { lw = st.width; lh = st.height; }
+            }
+            const parts = [];
+            if (lw && lh) parts.push(`${lw}×${lh}`);
+            if (fps) parts.push(`${fps}fps`);
+            if (hasMbps && connected > 0) parts.push(`总上行 ${totalMbps.toFixed(2)} Mbps`);
+            if (totalPeers === 0) {
+              parts.push("等待观众加入");
+            } else if (failedPeers > 0) {
+              parts.push(`${connected}/${totalPeers} 直连 · ${failedPeers} 失败`);
+            } else {
+              parts.push(`${connected}/${totalPeers} 人直连`);
+            }
+            if (totalPeers >= 4) parts.push("人多可切 SFU");
+            const p2pLine = parts.join(" · ") || "P2P 准备中";
+            rec.statsEl.textContent = p2pLine;
+            if (rec.localStatEl) rec.localStatEl.textContent = p2pLine;
+            rec.statsEl.classList.toggle("warn", failedPeers > 0);
+            continue;
+          }
+
+          // Case 2: Remote P2P viewer tile
+          if (!rec.isLocal && rec.mode === "p2p") {
+            const entry = p2pInbound.get(key);
+            if (!entry) continue;
+            let fps = 0, mbps = null, lossText = "", rttText = "", pathText = "";
+            try {
+              const st = await entry.pc.getStats();
+              const cands = new Map();
+              let activePair = null;
+              st.forEach((r) => {
+                if (r.type === "local-candidate" || r.type === "remote-candidate") cands.set(r.id, r);
+                if (r.type === "candidate-pair" && (r.nominated || r.state === "succeeded")) activePair = r;
+                if (r.type === "inbound-rtp" && r.kind === "video") {
+                  fps = Math.round(r.framesPerSecond || 0);
+                  if (rec.prevTs && r.timestamp > rec.prevTs) {
+                    const dt = (r.timestamp - rec.prevTs) / 1000;
+                    const db = (r.bytesReceived || 0) - rec.prevBytes;
+                    if (dt > 0 && db >= 0) mbps = (db * 8 / dt / 1_000_000).toFixed(2);
+                    const dLost = (r.packetsLost || 0) - rec.prevLost;
+                    const dPkts = (r.packetsReceived || 0) - rec.prevPkts;
+                    const denom = dLost + dPkts;
+                    if (denom > 0) lossText = ` · 丢包 ${Math.max(0, dLost / denom * 100).toFixed(1)}%`;
+                  }
+                  rec.prevBytes = r.bytesReceived || 0;
+                  rec.prevTs = r.timestamp;
+                  rec.prevLost = r.packetsLost || 0;
+                  rec.prevPkts = r.packetsReceived || 0;
+                }
+              });
+              if (activePair) {
+                const rc = cands.get(activePair.remoteCandidateId);
+                const lc = cands.get(activePair.localCandidateId);
+                const ctype = (rc && rc.candidateType) || (lc && lc.candidateType) || "";
+                pathText = candidateLabel(ctype);
+                if (typeof activePair.currentRoundTripTime === "number") {
+                  rttText = `${Math.round(activePair.currentRoundTripTime * 1000)} ms`;
+                }
+              }
+            } catch {}
+
+            if (entry.statusText && entry.pc.connectionState !== "connected") {
+              rec.statsEl.textContent = entry.statusText;
+              rec.statsEl.classList.toggle("warn", /失败|超时/.test(entry.statusText));
+            } else {
+              const parts = [];
+              if (w && h) parts.push(`${w}×${h}`);
+              if (fps) parts.push(`${fps}fps`);
+              if (mbps !== null) parts.push(`${mbps} Mbps`);
+              if (rttText) parts.push(rttText);
+              if (pathText) parts.push(pathText);
+              rec.statsEl.textContent = (parts.join(" · ") || "P2P 传输中") + lossText;
+              rec.statsEl.classList.remove("warn");
+            }
+            continue;
+          }
+
+          // Case 3: SFU tile (local or remote)
+          if (!rec.videoTrack || rec.videoKind !== "lk") continue;
+          let fps = 0, mbps = null, lossText = "", diagSuffix = "", stutterText = "", hoverTitle = "";
+          let capFps = 0, encType = "", lim = "";
+          let recvStutterWarn = false;
+          try {
+            const report = await rec.videoTrack.getRTCStatsReport();
+            let statW = w, statH = h;
+            let intervalLossPct = 0;
+            let freezeDelta = 0;
+            let nackDelta = 0;
+            let jitterMs = 0;
+            let jbMs = 0;
+            if (report) {
+              report.forEach((r) => {
+                if (rec.isLocal && r.type === "media-source" && r.kind === "video") {
+                  if (r.framesPerSecond) capFps = Math.round(r.framesPerSecond);
+                } else if (rec.isLocal && r.type === "outbound-rtp" && r.kind === "video") {
+                  if (r.frameWidth && r.frameHeight) { statW = r.frameWidth; statH = r.frameHeight; }
+                  fps = Math.round(r.framesPerSecond || 0);
+                  if (r.encoderImplementation) encType = classifyEncoderImpl(r.encoderImplementation);
+                  if (r.qualityLimitationReason) lim = formatLimitReason(r.qualityLimitationReason);
+                  if (rec.prevTs && r.timestamp > rec.prevTs) {
+                    const dt = (r.timestamp - rec.prevTs) / 1000;
+                    const db = (r.bytesSent || 0) - rec.prevBytes;
+                    if (dt > 0 && db >= 0) mbps = (db * 8 / dt / 1_000_000).toFixed(2);
+                  }
+                  rec.prevBytes = r.bytesSent || 0;
+                  rec.prevTs = r.timestamp;
+                } else if (!rec.isLocal && r.type === "inbound-rtp" && r.kind === "video") {
+                  if (r.frameWidth && r.frameHeight) { statW = r.frameWidth; statH = r.frameHeight; }
+                  fps = Math.round(r.framesPerSecond || 0);
+                  if (typeof r.jitter === "number") {
+                    jitterMs = Math.round(r.jitter * 1000);
+                  }
+                  if (typeof r.freezeCount === "number") {
+                    if (rec.prevTs) freezeDelta = Math.max(0, r.freezeCount - (rec.prevFreezes || 0));
+                    rec.prevFreezes = r.freezeCount;
+                  }
+                  if (typeof r.nackCount === "number") {
+                    if (rec.prevTs) nackDelta = Math.max(0, r.nackCount - (rec.prevNacks || 0));
+                    rec.prevNacks = r.nackCount;
+                  }
+                  if (typeof r.jitterBufferDelay === "number" && typeof r.jitterBufferEmittedCount === "number") {
+                    if (rec.prevTs) {
+                      const dDelay = r.jitterBufferDelay - (rec.prevJbDelay || 0);
+                      const dEmit = r.jitterBufferEmittedCount - (rec.prevJbEmitted || 0);
+                      if (dEmit > 0 && dDelay >= 0) jbMs = Math.round((dDelay / dEmit) * 1000);
+                    }
+                    rec.prevJbDelay = r.jitterBufferDelay;
+                    rec.prevJbEmitted = r.jitterBufferEmittedCount;
+                  }
+                  if (rec.prevTs && r.timestamp > rec.prevTs) {
+                    const dt = (r.timestamp - rec.prevTs) / 1000;
+                    const db = (r.bytesReceived || 0) - rec.prevBytes;
+                    if (dt > 0 && db >= 0) mbps = (db * 8 / dt / 1_000_000).toFixed(2);
+                    const dLost = (r.packetsLost || 0) - rec.prevLost;
+                    const dPkts = (r.packetsReceived || 0) - rec.prevPkts;
+                    const denom = dLost + dPkts;
+                    if (denom > 0) {
+                      intervalLossPct = Math.max(0, dLost / denom * 100);
+                      lossText = ` · 丢包 ${intervalLossPct.toFixed(1)}%`;
+                    }
+                  }
+                  rec.prevBytes = r.bytesReceived || 0;
+                  rec.prevTs = r.timestamp;
+                  rec.prevLost = r.packetsLost || 0;
+                  rec.prevPkts = r.packetsReceived || 0;
+                }
+              });
+            }
+            if (rec.isLocal) {
+              if ((!capFps || !statW) && localMediaStream) {
+                const vt = localMediaStream.getVideoTracks()[0];
+                const st = vt && vt.getSettings ? vt.getSettings() : null;
+                if (st) {
+                  if (!capFps && st.frameRate) capFps = Math.round(st.frameRate);
+                  if (!statW && st.width && st.height) { statW = st.width; statH = st.height; }
+                }
+              }
+              // Auto congestion guard: gently step down bitrate only on sustained real bottleneck
+              if (bitrateSelect.value === "auto" && isSharing && !isSwitchingMode && localShareMode === "sfu") {
+                if (lim && fps > 0 && fps < 24 && capFps >= 28) {
+                  bottleneckStreak++;
+                  cleanStreak = 0;
+                  if (bottleneckStreak >= 3 && autoBitrateFactor > 0.5) {
+                    autoBitrateFactor = Math.max(0.5, Number((autoBitrateFactor - 0.25).toFixed(2)));
+                    bottleneckStreak = 0;
+                    const sender = getActiveSfuVideoSender(localMediaStream && localMediaStream.getVideoTracks()[0]);
+                    if (sender) applySenderPreset(sender, effectivePreset(presetSelect.value));
+                  }
+                } else if (!lim && autoBitrateFactor < 1.0) {
+                  cleanStreak++;
+                  bottleneckStreak = 0;
+                  if (cleanStreak >= 5) {
+                    autoBitrateFactor = Math.min(1.0, Number((autoBitrateFactor + 0.25).toFixed(2)));
+                    cleanStreak = 0;
+                    const sender = getActiveSfuVideoSender(localMediaStream && localMediaStream.getVideoTracks()[0]);
+                    if (sender) applySenderPreset(sender, effectivePreset(presetSelect.value));
+                  }
+                } else {
+                  bottleneckStreak = 0;
+                }
+              }
+              const diag = { capFps, encType, lim };
+              diagSuffix = formatDiagSuffix(diag);
+              if (room && room.state === LK.ConnectionState.Connected) {
+                try {
+                  const bytes = encoder.encode(JSON.stringify({ t: "enc-diag", capFps, encType, lim }));
+                  room.localParticipant.publishData(bytes, { reliable: false, topic: P2P_TOPIC }).catch(() => {});
+                } catch {}
+              }
+            } else {
+              // Gentle receiver smoothing synced across video & audio (react to freezes/NACK/jitter too, slow decay to prevent slow-mo sawtooth)
+              if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
+                rec.jitterBoostMs = Math.min(30, (rec.jitterBoostMs || 0) + 10);
+                rec.cleanRecvPolls = 0;
+              } else if (nackDelta < 3 && jitterMs < 20) {
+                rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
+                if (rec.cleanRecvPolls >= 8 && rec.jitterBoostMs > 0) {
+                  rec.jitterBoostMs = Math.max(0, rec.jitterBoostMs - 10);
+                  rec.cleanRecvPolls = 0;
+                }
+              }
+              if (rec.videoTrack && rec.videoTrack.receiver) {
+                applyReceiverSmoothing(rec.videoTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
+              }
+              if (rec.audioTrack && rec.audioTrack.receiver) {
+                applyReceiverSmoothing(rec.audioTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
+              }
+              // Downstream congestion feedback -> publisher (closes SFU->viewer blind spot)
+              const nowMs = Date.now();
+              if (
+                room && room.state === LK.ConnectionState.Connected &&
+                (intervalLossPct >= 2.0 || freezeDelta > 0 || nackDelta >= 15) &&
+                nowMs - (rec.lastCongSentAt || 0) >= 1500
+              ) {
+                rec.lastCongSentAt = nowMs;
+                try {
+                  const payload = {
+                    t: "rx-cong",
+                    target: key,
+                    lossPct: Number(intervalLossPct.toFixed(1)),
+                    freezeDelta,
+                    nackDelta,
+                    fps: fps || 0,
+                  };
+                  const bytes = encoder.encode(JSON.stringify(payload));
+                  room.localParticipant.publishData(bytes, {
+                    reliable: false,
+                    topic: P2P_TOPIC,
+                    destinationIdentities: [key],
+                  }).catch(() => {});
+                } catch {}
+              }
+              if (freezeDelta > 0) {
+                stutterText = ` · 冻结 ${freezeDelta}次`;
+                recvStutterWarn = true;
+              } else if (nackDelta >= 5) {
+                stutterText = ` · 重传 ${nackDelta}`;
+                recvStutterWarn = nackDelta >= 12;
+              } else if (jitterMs >= 30) {
+                stutterText = ` · 抖动 ${jitterMs}ms`;
+              }
+              hoverTitle = `缓冲 ${jbMs || "-"}ms · 抖动 ${jitterMs}ms · 重传 ${nackDelta}/2s · 冻结 ${freezeDelta}/2s · RTT ${lastGlobalRttMs || "-"}ms`;
+              const rd = remoteDiag.get(key);
+              if (rd && Date.now() - rd.ts < 8000) {
+                diagSuffix = formatDiagSuffix(rd);
+              }
+            }
+            w = statW; h = statH;
+          } catch {}
+
+          const parts = [];
+          if (w && h) parts.push(`${w}×${h}`);
+          if (fps) parts.push(`${fps}fps`);
+          if (mbps !== null) parts.push(`${mbps} Mbps`);
+          const statLine = (parts.join(" · ") || "SFU 传输中") + lossText + stutterText + diagSuffix;
+          rec.statsEl.textContent = statLine;
+          if (hoverTitle) rec.statsEl.title = hoverTitle;
+          if (rec.isLocal && rec.localStatEl) rec.localStatEl.textContent = statLine;
+          if (rec.isLocal && pipStatEl) pipStatEl.textContent = statLine;
+          rec.statsEl.classList.toggle("warn", !!lim || recvStutterWarn);
+        }
+      }
+
+      // ---- Screen Share Control (P2P + SFU + Seamless Switch) ----
+      async function startP2PFromStream() {
+        if (!room || !localMediaStream) return;
+        const vTrack = localMediaStream.getVideoTracks()[0];
+        if (!vTrack || vTrack.readyState !== "live") {
+          throw new Error("共享画面轨已结束，请重新点击开始共享");
+        }
+        localShareMode = "p2p";
+        p2pSessionId = randId();
+        targetStartBitrateKbps = computeStartBitrateKbps(effectivePreset(presetSelect.value));
+        attachVideo(room.localParticipant, vTrack, true, "p2p", null);
+        renderMembers();
+        for (const remoteP of room.remoteParticipants.values()) {
+          createOutboundP2P(remoteP.identity);
+        }
+      }
+
+      async function stopP2PShare(keepStream) {
+        const oldSid = p2pSessionId;
+        p2pSessionId = null;
+        if (oldSid) {
+          await sendSig({ t: "p2p-stop", sid: oldSid });
+        }
+        closeAllOutboundP2P();
+        if (room) {
+          const rec = tiles.get(room.localParticipant.identity);
+          if (rec && rec.mode === "p2p") {
+            clearVideoFromTile(rec);
+            removeTileIfEmpty(room.localParticipant.identity);
+          }
+        }
+        if (!keepStream && localMediaStream) {
+          for (const tr of localMediaStream.getTracks()) {
+            try { tr.stop(); } catch {}
+          }
+          localMediaStream = null;
+        }
+        if (localShareMode === "p2p") localShareMode = null;
+      }
+
+      async function startSfuFromStream() {
+        if (!room || !localMediaStream) return;
+        const vTrack = localMediaStream.getVideoTracks()[0];
+        if (!vTrack || vTrack.readyState !== "live") {
+          throw new Error("共享画面轨已结束，请重新点击开始共享");
+        }
+        const p = effectivePreset(presetSelect.value);
+        const codec = resolveCodec();
+        localShareMode = "sfu";
+        localSfuPubs = [];
+        targetStartBitrateKbps = computeStartBitrateKbps(p);
+
+        try { vTrack.contentHint = p.hint; } catch {}
+        const vPub = await room.localParticipant.publishTrack(vTrack, {
+          name: "screen_video",
+          source: LK.Track.Source.ScreenShare,
+          simulcast: false,
+          backupCodec: false,
+          videoCodec: codec,
+          degradationPreference: p.deg,
+          videoEncoding: {
+            maxBitrate: p.bitrate,
+            maxFramerate: p.fps,
+            priority: "high",
+          },
+          screenShareEncoding: {
+            maxBitrate: p.bitrate,
+            maxFramerate: p.fps,
+            priority: "high",
+          },
+          stopOnUnpublish: false,
+        });
+        if (vPub) {
+          localSfuPubs.push(vPub);
+          const sender = getActiveSfuVideoSender(vTrack);
+          await applySenderPreset(sender, p);
+        }
+
+        const aTrack = localMediaStream.getAudioTracks()[0];
+        if (aTrack && aTrack.readyState === "live") {
+          try { aTrack.contentHint = "music"; } catch {}
+          const aPub = await room.localParticipant.publishTrack(aTrack, {
+            name: "screen_audio",
+            source: LK.Track.Source.ScreenShareAudio,
+            dtx: false,
+            stopOnUnpublish: false,
+          });
+          if (aPub) localSfuPubs.push(aPub);
+        }
+        renderMembers();
+      }
+
+      async function stopSfuShare(keepStream) {
+        if (room) {
+          const pubs = localSfuPubs.length
+            ? [...localSfuPubs]
+            : Array.from(room.localParticipant.trackPublications.values()).filter(
+                (pub) => pub.source === LK.Track.Source.ScreenShare || pub.source === LK.Track.Source.ScreenShareAudio
+              );
+          for (const pub of pubs) {
+            if (pub && pub.track) {
+              try {
+                await room.localParticipant.unpublishTrack(pub.track, !keepStream);
+              } catch {}
+            }
+          }
+          const rec = tiles.get(room.localParticipant.identity);
+          if (rec && rec.mode === "sfu") {
+            clearVideoFromTile(rec);
+            removeTileIfEmpty(room.localParticipant.identity);
+          }
+        }
+        localSfuPubs = [];
+        if (!keepStream && localMediaStream) {
+          for (const tr of localMediaStream.getTracks()) {
+            try { tr.stop(); } catch {}
+          }
+          localMediaStream = null;
+        }
+        if (localShareMode === "sfu") localShareMode = null;
+      }
+
+      async function setShareState(enable) {
+        if (!room) return;
+        btnShare.disabled = true;
+        modeSelect.disabled = true;
+        try {
+          if (enable) {
+            autoBitrateFactor = 1.0;
+            bottleneckStreak = 0;
+            cleanStreak = 0;
+            const p = effectivePreset(presetSelect.value);
+            const mode = modeSelect.value === "sfu" ? "sfu" : "p2p";
+            localStorage.setItem("sfu_preset", presetSelect.value);
+            localStorage.setItem("share_mode", mode);
+            localStorage.setItem("sfu_codec", codecSelect.value);
+            localStorage.setItem("sfu_bitrate", bitrateSelect.value);
+            acquireSessionLocks();
+            startAudioKeepalive();
+
+            const stream = await navigator.mediaDevices.getDisplayMedia({
+              video: {
+                width: { ideal: p.width, max: p.width },
+                height: { ideal: p.height, max: p.height },
+                frameRate: { ideal: Math.max(60, p.fps) },
+              },
+              audio: chkAudio.checked
+                ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+                : false,
+              selfBrowserSurface: "exclude",
+              surfaceSwitching: "include",
+            });
+            localMediaStream = stream;
+            const vTrack = stream.getVideoTracks()[0];
+            if (vTrack) {
+              try { vTrack.contentHint = p.hint; } catch {}
+              if (p.fps >= 60 && vTrack.applyConstraints) {
+                vTrack.applyConstraints({
+                  width: { ideal: p.width, max: p.width },
+                  height: { ideal: p.height, max: p.height },
+                  frameRate: { ideal: 144, max: 144 },
+                }).catch(() => {});
+              }
+              vTrack.onended = () => {
+                if (isSharing && !isSwitchingMode) setShareState(false);
+              };
+            }
+
+            isSharing = true;
+            if (mode === "p2p") {
+              await startP2PFromStream();
+            } else {
+              await startSfuFromStream();
+            }
+          } else {
+            isSharing = false;
+            stopAudioKeepalive();
+            closeKeepalivePip();
+            await stopP2PShare(false);
+            await stopSfuShare(false);
+            p2pBanner.classList.add("hidden");
+            renderMembers();
+          }
+        } catch (err) {
+          isSharing = false;
+          await stopP2PShare(false);
+          await stopSfuShare(false);
+          if (err && err.name !== "NotAllowedError") {
+            showRoomErr("共享屏幕失败：" + (err.message || err));
+          }
+        } finally {
+          btnShare.disabled = false;
+          modeSelect.disabled = false;
+          syncShareButtonUI();
+        }
+      }
+
+      function setShareControlsDisabled(disabled) {
+        btnShare.disabled = disabled;
+        nodeSelect.disabled = disabled;
+        transportSelect.disabled = disabled;
+        modeSelect.disabled = disabled;
+        presetSelect.disabled = disabled;
+        codecSelect.disabled = disabled;
+        bitrateSelect.disabled = disabled;
+      }
+
+      async function switchShareMode(targetMode) {
+        localStorage.setItem("share_mode", targetMode);
+        modeSelect.value = targetMode;
+        if (!room || !isSharing || !localMediaStream || isSwitchingMode) return;
+        if (localShareMode === targetMode) return;
+
+        isSwitchingMode = true;
+        setShareControlsDisabled(true);
+        try {
+          if (localShareMode === "p2p" && targetMode === "sfu") {
+            await stopP2PShare(true);
+            await startSfuFromStream();
+          } else if (localShareMode === "sfu" && targetMode === "p2p") {
+            await stopSfuShare(true);
+            await startP2PFromStream();
+          }
+          p2pBanner.classList.add("hidden");
+        } catch (err) {
+          showRoomErr("切换共享模式失败：" + (err.message || err));
+          await setShareState(false);
+        } finally {
+          isSwitchingMode = false;
+          setShareControlsDisabled(false);
+        }
+      }
+
+      async function applyPresetLive(presetKey) {
+        localStorage.setItem("sfu_preset", presetKey);
+        if (nativeActive && !isSwitchingMode) {
+          scheduleNativeLiveUpdate();
+          return;
+        }
+        if (!room || !isSharing || !localMediaStream || isSwitchingMode) return;
+
+        autoBitrateFactor = 1.0;
+        bottleneckStreak = 0;
+        cleanStreak = 0;
+        const p = effectivePreset(presetKey);
+        targetStartBitrateKbps = computeStartBitrateKbps(p);
+        const vTrack = localMediaStream.getVideoTracks()[0];
+        if (!vTrack || vTrack.readyState !== "live") return;
+
+        isSwitchingMode = true;
+        setShareControlsDisabled(true);
+        try {
+          await applyTrackConstraints(vTrack, p);
+          if (localShareMode === "p2p") {
+            await Promise.all(
+              Array.from(p2pOutbound.values()).map((entry) => applyVideoBitrate(entry.pc, p))
+            );
+          } else if (localShareMode === "sfu") {
+            const pub = getActiveSfuVideoPub();
+            if (pub && pub.track) {
+              if (pub.track.publishOptions) {
+                pub.track.publishOptions.degradationPreference = p.deg;
+                pub.track.publishOptions.videoEncoding = { maxBitrate: p.bitrate, maxFramerate: p.fps };
+                pub.track.publishOptions.screenShareEncoding = { maxBitrate: p.bitrate, maxFramerate: p.fps };
+              }
+              if (pub.track.setDegradationPreference) {
+                try { await pub.track.setDegradationPreference(p.deg); } catch {}
+              }
+            }
+            const sender = getActiveSfuVideoSender(vTrack);
+            const ok = await applySenderPreset(sender, p);
+            if (!ok) {
+              await stopSfuShare(true);
+              await startSfuFromStream();
+            }
+          }
+        } catch (err) {
+          showRoomErr("切换画质档位失败：" + (err.message || err));
+        } finally {
+          isSwitchingMode = false;
+          setShareControlsDisabled(false);
+        }
+      }
+
+      async function switchCodecLive(targetCodec) {
+        const codec = VALID_CODECS.has(targetCodec) ? targetCodec : "auto";
+        localStorage.setItem("sfu_codec", codec);
+        codecSelect.value = codec;
+        if (nativeActive && !isSwitchingMode) {
+          scheduleNativeLiveUpdate();
+          return;
+        }
+        if (!room || !isSharing || !localMediaStream || isSwitchingMode) return;
+
+        isSwitchingMode = true;
+        setShareControlsDisabled(true);
+        try {
+          if (localShareMode === "sfu") {
+            await stopSfuShare(true);
+            await startSfuFromStream();
+          } else if (localShareMode === "p2p") {
+            await stopP2PShare(true);
+            await startP2PFromStream();
+          }
+        } catch (err) {
+          showRoomErr("切换视频编码失败：" + (err.message || err));
+          await setShareState(false);
+        } finally {
+          isSwitchingMode = false;
+          setShareControlsDisabled(false);
+        }
+      }
+
+      const NATIVE_API = "http://127.0.0.1:17885";
+      let nativeActive = false;
+      let nativeFpsLabel = "";
+      let nativePollTimer = null;
+      let nativeWokenForPicker = false;
+      let nativeStartGraceUntil = 0;
+
+      let pickerOpen = false;
+      let pickerActiveTab = "monitors"; // "monitors" | "windows"
+      let pickerLoadToken = 0;
+      let pickerStarting = false;
+      const pickerSources = { monitors: [], windows: [] };
+      const pickerSelected = { monitors: null, windows: null };
+
+      function setTurboEnabled(enabled, save = true) {
+        const on = !!enabled;
+        if (chkTurbo) chkTurbo.checked = on;
+        if (turboWrap) turboWrap.classList.toggle("active", on);
+        if (save) localStorage.setItem("share_turbo_mode", on ? "1" : "0");
+      }
+
+      function syncShareButtonUI() {
+        if (nativeActive) {
+          btnShare.textContent = nativeFpsLabel
+            ? `停止共享 (极速 ${nativeFpsLabel})`
+            : "停止共享 (极速 60fps)";
+          btnShare.className = "btn btn-danger";
+        } else if (isSharing) {
+          btnShare.textContent = "停止共享";
+          btnShare.className = "btn btn-danger";
+        } else {
+          btnShare.textContent = "开始共享屏幕";
+          btnShare.className = "btn btn-primary";
+        }
+      }
+
+      async function queryNativeStatus() {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 1200);
+          const r = await fetch(NATIVE_API + "/api/status", { signal: ctrl.signal, cache: "no-store" });
+          clearTimeout(tid);
+          if (!r.ok) return null;
+          return await r.json();
+        } catch {
+          return null;
+        }
+      }
+
+      async function fetchNativeSources(timeoutMs = 1200) {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          const r = await fetch(NATIVE_API + "/api/sources", { signal: ctrl.signal, cache: "no-store" });
+          clearTimeout(tid);
+          if (!r.ok) return null;
+          const data = await r.json();
+          if (!data || data.ok === false) return null;
+          return data;
+        } catch {
+          return null;
+        }
+      }
+
+      function stopNativeHeartbeat() {
+        if (nativePollTimer) { clearInterval(nativePollTimer); nativePollTimer = null; }
+      }
+
+      function startNativeHeartbeat() {
+        stopNativeHeartbeat();
+        nativePollTimer = setInterval(async () => {
+          const st = await queryNativeStatus();
+          if (st && st.running) {
+            nativeStartGraceUntil = 0;
+            nativeActive = true;
+            nativeFpsLabel = (st.fps && st.fps > 0) ? `${Math.round(st.fps)}fps` : (nativeFpsLabel || "60fps");
+            if (ownNativeHelperId && tiles.has(ownNativeHelperId)) {
+              const orec = tiles.get(ownNativeHelperId);
+              const mbpsStr = st.kbps ? `${(st.kbps / 1000).toFixed(2)} Mbps` : "";
+              const txt = [st.res, nativeFpsLabel, mbpsStr, st.codec, st.lim || ""].filter(Boolean).join(" · ");
+              if (orec.localStatEl && txt) orec.localStatEl.textContent = txt;
+              if (orec.statsEl && txt && !nativeSelfPreviewEnabled) {
+                orec.statsEl.textContent = txt;
+                orec.statsEl.classList.toggle("warn", !!st.lim);
+              }
+            }
+            syncShareButtonUI();
+          } else if (Date.now() < nativeStartGraceUntil) {
+            // Startup grace window while native encoder initializes
+            return;
+          } else {
+            nativeActive = false;
+            nativeFpsLabel = "";
+            syncShareButtonUI();
+            stopNativeHeartbeat();
+          }
+        }, 3000);
+      }
+
+      function triggerProtocolURI(uri) {
+        const iframe = document.createElement("iframe");
+        iframe.style.display = "none";
+        iframe.setAttribute("aria-hidden", "true");
+        document.body.appendChild(iframe);
+        try {
+          iframe.src = uri;
+        } catch {}
+        setTimeout(() => iframe.remove(), 1500);
+      }
+
+      async function stopNativeShare(useBeacon = false) {
+        const shouldExit = nativeActive || nativeWokenForPicker;
+        stopNativeHeartbeat();
+        nativeActive = false;
+        nativeWokenForPicker = false;
+        nativeStartGraceUntil = 0;
+        nativeFpsLabel = "";
+        syncShareButtonUI();
+        if (!shouldExit) return;
+        if (useBeacon) {
+          let sent = false;
+          if (navigator.sendBeacon) {
+            try { sent = navigator.sendBeacon(NATIVE_API + "/api/exit"); } catch {}
+          }
+          if (!sent) {
+            try { fetch(NATIVE_API + "/api/exit", { method: "POST", keepalive: true }).catch(() => {}); } catch {}
+          }
+          return;
+        }
+        try {
+          await fetch(NATIVE_API + "/api/exit", { method: "POST" });
+        } catch {}
+      }
+
+      function normalizeThumbSrc(thumb) {
+        if (!thumb || typeof thumb !== "string") return "";
+        if (thumb.startsWith("data:") || thumb.startsWith("http://") || thumb.startsWith("https://")) {
+          return thumb;
+        }
+        return "data:image/jpeg;base64," + thumb;
+      }
+
+      function getMonitorKey(m, idx) {
+        return String(m && m.hmonitor != null && m.hmonitor !== "" ? m.hmonitor : (m && m.id != null ? m.id : idx));
+      }
+
+      function getWindowKey(w, idx) {
+        return String(w && w.hwnd != null && w.hwnd !== "" ? w.hwnd : idx);
+      }
+
+      function getActivePickerSelection() {
+        return pickerActiveTab === "windows" ? pickerSelected.windows : pickerSelected.monitors;
+      }
+
+      function updatePickerConfirmState() {
+        if (!pickerBtnConfirm) return;
+        const sel = getActivePickerSelection();
+        pickerBtnConfirm.disabled = pickerStarting || !sel;
+      }
+
+      function setPickerTab(tab) {
+        pickerActiveTab = tab === "windows" ? "windows" : "monitors";
+        const isMon = pickerActiveTab === "monitors";
+        pickerTabMonitors.classList.toggle("active", isMon);
+        pickerTabMonitors.setAttribute("aria-selected", isMon ? "true" : "false");
+        pickerTabWindows.classList.toggle("active", !isMon);
+        pickerTabWindows.setAttribute("aria-selected", !isMon ? "true" : "false");
+        renderPickerGrid();
+        updatePickerConfirmState();
+      }
+
+      function showPickerInlineErr(msg) {
+        if (!pickerInlineErr) return;
+        if (!msg) {
+          pickerInlineErr.textContent = "";
+          pickerInlineErr.classList.add("hidden");
+        } else {
+          pickerInlineErr.textContent = msg;
+          pickerInlineErr.classList.remove("hidden");
+        }
+      }
+
+      function renderPickerLoading(title, sub) {
+        pickerBody.innerHTML = "";
+        const wrap = document.createElement("div");
+        wrap.className = "picker-state";
+        const sp = document.createElement("div");
+        sp.className = "picker-spinner";
+        const t = document.createElement("div");
+        t.className = "picker-state-title";
+        t.textContent = title;
+        wrap.appendChild(sp);
+        wrap.appendChild(t);
+        if (sub) {
+          const s = document.createElement("div");
+          s.className = "picker-state-sub";
+          s.textContent = sub;
+          wrap.appendChild(s);
+        }
+        pickerBody.appendChild(wrap);
+      }
+
+      function renderPickerUnavailable() {
+        pickerBody.innerHTML = "";
+        const wrap = document.createElement("div");
+        wrap.className = "picker-state";
+        const card = document.createElement("div");
+        card.className = "picker-err-card";
+        card.style.maxWidth = "480px";
+        card.style.textAlign = "left";
+
+        const msg = document.createElement("div");
+        msg.className = "picker-err-msg";
+        msg.style.fontWeight = "600";
+        msg.style.marginBottom = "10px";
+        msg.textContent = "首次使用「⚡ 极速共享」需下载绿色插件（免安装，30 秒搞定）";
+
+        const steps = document.createElement("div");
+        steps.style.fontSize = "12.5px";
+        steps.style.lineHeight = "1.7";
+        steps.style.color = "var(--muted)";
+        steps.style.marginBottom = "14px";
+        steps.innerHTML =
+          "1. 点击下方按钮下载 <b>TachanShare-Win64.zip</b>（内置 FFmpeg，默认 AV1 硬件编码，自动兼容 N/A/I 显卡与 CPU 软编）。<br/>" +
+          "2. 解压到固定目录（如桌面或 D 盘），<b>双击运行一次 TachanShare.exe</b> 完成自动注册（如弹 Windows 保护提示，点「更多信息 → 仍要运行」）。<br/>" +
+          "3. 回到本页点击「<b>已安装，重试连接</b>」，浏览器弹窗勾选「始终允许打开 TachanShare」即可。";
+
+        const actions = document.createElement("div");
+        actions.className = "picker-err-actions";
+        actions.style.flexWrap = "wrap";
+
+        const btnDownload = document.createElement("a");
+        btnDownload.href = "/downloads/TachanShare-Win64.zip";
+        btnDownload.download = "TachanShare-Win64.zip";
+        btnDownload.target = "_blank";
+        btnDownload.rel = "noopener";
+        btnDownload.className = "btn btn-primary";
+        btnDownload.style.textDecoration = "none";
+        btnDownload.textContent = "⬇ 下载极速共享绿色包 (Win64)";
+
+        const btnRetry = document.createElement("button");
+        btnRetry.type = "button";
+        btnRetry.className = "btn";
+        btnRetry.textContent = "已运行，重试连接";
+        btnRetry.onclick = () => loadNativeSources(true);
+
+        const btnFallback = document.createElement("button");
+        btnFallback.type = "button";
+        btnFallback.className = "btn";
+        btnFallback.textContent = "暂不下载，改用浏览器共享";
+        btnFallback.onclick = () => {
+          setTurboEnabled(false, true);
+          closeNativePickerModal(true);
+          setShareState(true);
+        };
+
+        actions.appendChild(btnDownload);
+        actions.appendChild(btnRetry);
+        actions.appendChild(btnFallback);
+        card.appendChild(msg);
+        card.appendChild(steps);
+        card.appendChild(actions);
+        wrap.appendChild(card);
+        pickerBody.appendChild(wrap);
+      }
+
+      function renderPickerGrid() {
+        const isWin = pickerActiveTab === "windows";
+        const list = isWin ? pickerSources.windows : pickerSources.monitors;
+        const activeSel = isWin ? pickerSelected.windows : pickerSelected.monitors;
+
+        pickerBody.innerHTML = "";
+        if (!list.length) {
+          const empty = document.createElement("div");
+          empty.className = "picker-state";
+          const t = document.createElement("div");
+          t.className = "picker-state-title";
+          t.textContent = isWin ? "未检测到可共享的窗口" : "未检测到可用屏幕";
+          const s = document.createElement("div");
+          s.className = "picker-state-sub";
+          s.textContent = "可点击右上角「↻ 刷新」重新枚举。";
+          empty.appendChild(t);
+          empty.appendChild(s);
+          pickerBody.appendChild(empty);
+          return;
+        }
+
+        const grid = document.createElement("div");
+        grid.className = "picker-grid";
+
+        list.forEach((item, idx) => {
+          const key = isWin ? getWindowKey(item, idx) : getMonitorKey(item, idx);
+          const isSelected = !!(activeSel && activeSel.key === key);
+
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "picker-card" + (isSelected ? " selected" : "");
+          card.dataset.key = key;
+
+          const thumbWrap = document.createElement("div");
+          thumbWrap.className = "picker-thumb-wrap";
+          const thumbSrc = normalizeThumbSrc(item.thumb);
+          if (thumbSrc) {
+            const img = document.createElement("img");
+            img.className = "picker-thumb";
+            img.src = thumbSrc;
+            img.alt = "";
+            img.decoding = "async";
+            img.onerror = () => {
+              img.remove();
+              const ph = document.createElement("span");
+              ph.className = "picker-thumb-empty";
+              ph.textContent = item.minimized ? "窗口已最小化" : "无预览";
+              thumbWrap.appendChild(ph);
+            };
+            thumbWrap.appendChild(img);
+          } else {
+            const ph = document.createElement("span");
+            ph.className = "picker-thumb-empty";
+            ph.textContent = item.minimized ? "窗口已最小化" : "无预览";
+            thumbWrap.appendChild(ph);
+          }
+
+          if (!isWin && item.primary) {
+            const tag = document.createElement("span");
+            tag.className = "picker-primary-tag";
+            tag.textContent = "主屏幕";
+            thumbWrap.appendChild(tag);
+          }
+          if (isWin && item.minimized) {
+            const tag = document.createElement("span");
+            tag.className = "picker-min-tag";
+            tag.textContent = "已最小化";
+            thumbWrap.appendChild(tag);
+          }
+
+          const meta = document.createElement("div");
+          meta.className = "picker-meta";
+
+          const titleEl = document.createElement("div");
+          titleEl.className = "picker-card-title";
+          const titleText = isWin
+            ? (item.title || item.exe || "未命名窗口")
+            : (item.name || `显示器 ${(item.id != null ? item.id : idx) + 1}`);
+          titleEl.textContent = titleText;
+          titleEl.title = titleText;
+
+          const subEl = document.createElement("div");
+          subEl.className = "picker-card-sub";
+          const dimText = (item.width && item.height) ? `${item.width} × ${item.height}` : "";
+          const subText = isWin
+            ? [item.exe || "", dimText].filter(Boolean).join(" · ") || "应用程序窗口"
+            : (dimText || item.device || "显示器");
+          subEl.textContent = subText;
+          subEl.title = subText;
+
+          meta.appendChild(titleEl);
+          meta.appendChild(subEl);
+          card.appendChild(thumbWrap);
+          card.appendChild(meta);
+
+          card.onclick = () => {
+            const entry = { type: isWin ? "window" : "monitor", key, item };
+            if (isWin) pickerSelected.windows = entry;
+            else pickerSelected.monitors = entry;
+            for (const el of grid.children) {
+              el.classList.toggle("selected", el === card);
+            }
+            showPickerInlineErr("");
+            updatePickerConfirmState();
+          };
+
+          card.ondblclick = () => {
+            const entry = { type: isWin ? "window" : "monitor", key, item };
+            if (isWin) pickerSelected.windows = entry;
+            else pickerSelected.monitors = entry;
+            for (const el of grid.children) {
+              el.classList.toggle("selected", el === card);
+            }
+            updatePickerConfirmState();
+            confirmNativePickerSelection();
+          };
+
+          grid.appendChild(card);
+        });
+
+        pickerBody.appendChild(grid);
+      }
+
+      async function loadNativeSources(isRefresh = false) {
+        const token = ++pickerLoadToken;
+        showPickerInlineErr("");
+        if (pickerBtnRefresh) pickerBtnRefresh.disabled = true;
+
+        if (!isRefresh || (!pickerSources.monitors.length && !pickerSources.windows.length)) {
+          renderPickerLoading("正在连接本机极速采集引擎...", "正在获取可用屏幕与窗口缩略图");
+        }
+
+        try {
+          let data = await fetchNativeSources(1200);
+          if (token !== pickerLoadToken || !pickerOpen) return;
+
+          if (!data) {
+            renderPickerLoading(
+              "正在唤醒本机极速采集引擎...",
+              "如浏览器弹出打开 TachanShare 提示，请勾选「始终允许」并确认"
+            );
+            triggerProtocolURI("tachanshare://picker?autoExit=1");
+            nativeWokenForPicker = true;
+
+            const deadline = Date.now() + 6500;
+            while (Date.now() < deadline) {
+              await new Promise((r) => setTimeout(r, 400));
+              if (token !== pickerLoadToken || !pickerOpen) return;
+              const remaining = deadline - Date.now();
+              data = await fetchNativeSources(Math.max(400, Math.min(1000, remaining + 200)));
+              if (token !== pickerLoadToken || !pickerOpen) return;
+              if (data) break;
+            }
+          }
+
+          if (!data) {
+            pickerSources.monitors = [];
+            pickerSources.windows = [];
+            pickerSelected.monitors = null;
+            pickerSelected.windows = null;
+            pickerCountMonitors.textContent = "(0)";
+            pickerCountWindows.textContent = "(0)";
+            renderPickerUnavailable();
+            updatePickerConfirmState();
+            return;
+          }
+
+          const monitors = Array.isArray(data.monitors) ? data.monitors : [];
+          const windows = Array.isArray(data.windows) ? data.windows : [];
+          pickerSources.monitors = monitors;
+          pickerSources.windows = windows;
+          pickerCountMonitors.textContent = `(${monitors.length})`;
+          pickerCountWindows.textContent = `(${windows.length})`;
+
+          // Preserve previous monitor selection or auto-select primary monitor
+          if (pickerSelected.monitors) {
+            const matchedMon = monitors.find((m, idx) => getMonitorKey(m, idx) === pickerSelected.monitors.key);
+            if (matchedMon) {
+              pickerSelected.monitors = {
+                type: "monitor",
+                key: pickerSelected.monitors.key,
+                item: matchedMon,
+              };
+            } else {
+              pickerSelected.monitors = null;
+            }
+          }
+          if (!pickerSelected.monitors && monitors.length) {
+            let primaryIdx = monitors.findIndex((m) => m && m.primary);
+            if (primaryIdx < 0) primaryIdx = 0;
+            const m = monitors[primaryIdx];
+            pickerSelected.monitors = {
+              type: "monitor",
+              key: getMonitorKey(m, primaryIdx),
+              item: m,
+            };
+          }
+
+          // Preserve previous window selection if still present
+          if (pickerSelected.windows) {
+            const matchedWin = windows.find((w, idx) => getWindowKey(w, idx) === pickerSelected.windows.key);
+            if (matchedWin) {
+              pickerSelected.windows = {
+                type: "window",
+                key: pickerSelected.windows.key,
+                item: matchedWin,
+              };
+            } else {
+              pickerSelected.windows = null;
+            }
+          }
+
+          renderPickerGrid();
+          updatePickerConfirmState();
+        } finally {
+          if (token === pickerLoadToken && pickerBtnRefresh) {
+            pickerBtnRefresh.disabled = false;
+          }
+        }
+      }
+
+      function openNativePickerModal() {
+        if (!room || !sessionCreds) return;
+        pickerOpen = true;
+        pickerStarting = false;
+        showPickerInlineErr("");
+        if (pickerChkAudio) pickerChkAudio.checked = chkAudio.checked;
+        pickerBtnConfirm.textContent = "共享";
+        pickerActiveTab = "monitors";
+        pickerTabMonitors.classList.add("active");
+        pickerTabMonitors.setAttribute("aria-selected", "true");
+        pickerTabWindows.classList.remove("active");
+        pickerTabWindows.setAttribute("aria-selected", "false");
+        nativePickerModal.classList.remove("hidden");
+        updatePickerConfirmState();
+        loadNativeSources(false);
+      }
+
+      function closeNativePickerModal(isCancel = false) {
+        pickerOpen = false;
+        pickerLoadToken++;
+        nativePickerModal.classList.add("hidden");
+        showPickerInlineErr("");
+        if (isCancel && nativeWokenForPicker && !nativeActive) {
+          nativeWokenForPicker = false;
+          fetch(NATIVE_API + "/api/exit", { method: "POST", keepalive: true }).catch(() => {});
+        }
+      }
+
+      async function confirmNativePickerSelection() {
+        const sel = getActivePickerSelection();
+        if (!sel || !room || !sessionCreds || pickerStarting) return;
+
+        pickerStarting = true;
+        pickerBtnConfirm.disabled = true;
+        pickerBtnConfirm.textContent = "启动中...";
+        showPickerInlineErr("");
+
+        try {
+          if (isSharing) await setShareState(false);
+
+          const p = effectivePreset(presetSelect.value);
+          localStorage.setItem("sfu_preset", presetSelect.value);
+          localStorage.setItem("sfu_codec", codecSelect.value);
+          localStorage.setItem("sfu_bitrate", bitrateSelect.value);
+
+          const resKey = p.height >= 1440 ? "1440p" : (p.height <= 720 ? "720p" : "1080p");
+          const rawCodec = (codecSelect && codecSelect.value) || "auto";
+          const codecVal = rawCodec === "h264" ? "h264" : (rawCodec === "h265" ? "h265" : "av1");
+          const mbps = Math.max(4, Math.min(60, Math.round((p.bitrate || 12_000_000) / 1_000_000)));
+          const isWin = sel.type === "window";
+
+          const cfg = {
+            server: location.origin,
+            name: sessionCreds.name,
+            room: sessionCreds.roomName,
+            password: sessionCreds.password,
+            node: currentNode,
+            targetType: isWin ? "window" : "monitor",
+            monitor: isWin ? 0 : (Number(sel.item.id) || 0),
+            hmonitor: isWin ? "0" : String(sel.item.hmonitor ?? "0"),
+            hwnd: isWin ? String(sel.item.hwnd ?? "0") : "0",
+            res: resKey,
+            fps: p.fps >= 60 ? 60 : 30,
+            mbps,
+            codec: codecVal,
+            audio: !!chkAudio.checked,
+            ownerIdentity: (room && room.localParticipant && room.localParticipant.identity) || "",
+            autoExit: true,
+          };
+
+          window.__lastNativeStartCfg = cfg;
+          const r = await fetch(NATIVE_API + "/api/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(cfg),
+          });
+          let respData = null;
+          try { respData = await r.json(); } catch {}
+          if (!r.ok || (respData && respData.ok === false)) {
+            throw new Error((respData && respData.error) || `HTTP ${r.status}`);
+          }
+
+          nativeWokenForPicker = false;
+          nativeActive = true;
+          nativeFpsLabel = cfg.fps === 30 ? "30fps" : "60fps";
+          nativeStartGraceUntil = Date.now() + 7000;
+          closeNativePickerModal(false);
+          syncShareButtonUI();
+          startNativeHeartbeat();
+        } catch (err) {
+          showPickerInlineErr("启动极速共享失败：" + ((err && err.message) ? err.message : String(err)));
+        } finally {
+          pickerStarting = false;
+          pickerBtnConfirm.textContent = "共享";
+          updatePickerConfirmState();
+        }
+      }
+
+      if (pickerTabMonitors) pickerTabMonitors.onclick = () => setPickerTab("monitors");
+      if (pickerTabWindows) pickerTabWindows.onclick = () => setPickerTab("windows");
+      if (pickerBtnRefresh) pickerBtnRefresh.onclick = () => loadNativeSources(true);
+      if (pickerBtnClose) pickerBtnClose.onclick = () => closeNativePickerModal(true);
+      if (pickerBtnCancel) pickerBtnCancel.onclick = () => closeNativePickerModal(true);
+      if (pickerBtnConfirm) pickerBtnConfirm.onclick = () => confirmNativePickerSelection();
+      if (nativePickerModal) {
+        nativePickerModal.addEventListener("click", (e) => {
+          if (e.target === nativePickerModal) closeNativePickerModal(true);
+        });
+      }
+
+      let nativeUpdateTimer = null;
+      let nativeUpdating = false;
+      let nativeUpdatePending = false;
+
+      function buildNativeConfigFromBase(baseCfg) {
+        const p = effectivePreset(presetSelect.value);
+        const resKey = p.height >= 1440 ? "1440p" : (p.height <= 720 ? "720p" : "1080p");
+        const rawCodec = (codecSelect && codecSelect.value) || "auto";
+        const codecVal = rawCodec === "h264" ? "h264" : (rawCodec === "h265" ? "h265" : "av1");
+        const mbps = Math.max(4, Math.min(60, Math.round((p.bitrate || 12_000_000) / 1_000_000)));
+        return {
+          ...baseCfg,
+          server: location.origin,
+          name: (sessionCreds && sessionCreds.name) || baseCfg.name || "",
+          room: (sessionCreds && sessionCreds.roomName) || baseCfg.room || "",
+          password: (sessionCreds && sessionCreds.password) || baseCfg.password || "",
+          node: currentNode,
+          res: resKey,
+          fps: p.fps >= 60 ? 60 : 30,
+          mbps,
+          codec: codecVal,
+          audio: !!(chkAudio && chkAudio.checked),
+          ownerIdentity: (room && room.localParticipant && room.localParticipant.identity) || baseCfg.ownerIdentity || "",
+          autoExit: true,
+        };
+      }
+
+      async function applyNativeSettingsLive() {
+        if (!nativeActive || !window.__lastNativeStartCfg || !room || !sessionCreds || isSwitchingMode) return;
+        if (nativeUpdating) {
+          nativeUpdatePending = true;
+          return;
+        }
+        const prev = window.__lastNativeStartCfg;
+        const nextCfg = buildNativeConfigFromBase(prev);
+        if (
+          prev.res === nextCfg.res &&
+          prev.fps === nextCfg.fps &&
+          prev.mbps === nextCfg.mbps &&
+          prev.codec === nextCfg.codec &&
+          !!prev.audio === !!nextCfg.audio &&
+          prev.node === nextCfg.node
+        ) {
+          return;
+        }
+        nativeUpdating = true;
+        nativeUpdatePending = false;
+        try {
+          window.__lastNativeStartCfg = nextCfg;
+          nativeFpsLabel = nextCfg.fps === 30 ? "30fps" : "60fps";
+          nativeStartGraceUntil = Date.now() + 6000;
+          syncShareButtonUI();
+          let r = await fetch(NATIVE_API + "/api/update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(nextCfg),
+          });
+          if (r.status === 404) {
+            // Backward compatibility with older TachanShare.exe without /api/update
+            try { await fetch(NATIVE_API + "/api/stop", { method: "POST" }); } catch {}
+            r = await fetch(NATIVE_API + "/api/start", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(nextCfg),
+            });
+          }
+          if (!r.ok) {
+            const txt = await r.text().catch(() => "");
+            throw new Error(txt || `HTTP ${r.status}`);
+          }
+          roomBanner.classList.add("hidden");
+        } catch (err) {
+          showRoomErr("极速模式实时应用设置失败：" + ((err && err.message) ? err.message : String(err)));
+        } finally {
+          nativeUpdating = false;
+          if (nativeUpdatePending) {
+            nativeUpdatePending = false;
+            scheduleNativeLiveUpdate();
+          }
+        }
+      }
+
+      function scheduleNativeLiveUpdate() {
+        if (!nativeActive || isSwitchingMode) return;
+        if (nativeUpdateTimer) clearTimeout(nativeUpdateTimer);
+        nativeUpdateTimer = setTimeout(() => {
+          nativeUpdateTimer = null;
+          applyNativeSettingsLive();
+        }, 120);
+      }
+
+      chkAudio.addEventListener("change", () => {
+        if (pickerChkAudio) pickerChkAudio.checked = chkAudio.checked;
+        if (nativeActive && !isSwitchingMode) scheduleNativeLiveUpdate();
+      });
+      if (pickerChkAudio) {
+        pickerChkAudio.addEventListener("change", () => {
+          chkAudio.checked = pickerChkAudio.checked;
+        });
+      }
+
+      if (chkTurbo) {
+        chkTurbo.addEventListener("change", async () => {
+          const on = chkTurbo.checked;
+          setTurboEnabled(on, true);
+          if (!on) {
+            if (pickerOpen) closeNativePickerModal(true);
+            if (nativeActive) await stopNativeShare(false);
+          } else {
+            if (isSharing) await setShareState(false);
+          }
+        });
+      }
+
+      const handleNativePageExit = (ev) => {
+        if (ev && ev.persisted) return;
+        if (nativeActive || nativeWokenForPicker) stopNativeShare(true);
+        if (room) {
+          try { room.disconnect(); } catch {}
+        }
+      };
+      window.addEventListener("pagehide", handleNativePageExit);
+
+      btnShare.onclick = async () => {
+        if (nativeActive) {
+          await stopNativeShare(false);
+          return;
+        }
+        if (chkTurbo && chkTurbo.checked) {
+          openNativePickerModal();
+          return;
+        }
+        setShareState(!isSharing);
+      };
+      modeSelect.onchange = () => switchShareMode(modeSelect.value === "sfu" ? "sfu" : "p2p");
+      btnSwitchSfu.onclick = () => switchShareMode("sfu");
+      presetSelect.onchange = () => applyPresetLive(presetSelect.value);
+      codecSelect.onchange = () => switchCodecLive(codecSelect.value);
+      bitrateSelect.onchange = () => {
+        localStorage.setItem("sfu_bitrate", bitrateSelect.value);
+        applyPresetLive(presetSelect.value);
+      };
+
+      btnUnlockAudio.onclick = async () => {
+        if (room) {
+          try { await room.startAudio(); } catch {}
+        }
+        for (const rec of tiles.values()) {
+          if (rec.audioEl) rec.audioEl.play().catch(() => {});
+        }
+        audioBanner.classList.add("hidden");
+      };
+
+      btnCopy.onclick = async () => {
+        const url = `${location.origin}/?room=${encodeURIComponent(currentRoomName)}&node=${encodeURIComponent(currentNode)}`;
+        try {
+          await navigator.clipboard.writeText(url);
+          btnCopy.textContent = "已复制链接";
+          setTimeout(() => { btnCopy.textContent = "复制链接"; }, 1800);
+        } catch {
+          prompt("复制房间链接发给朋友：", url);
+        }
+      };
+
+      async function leaveRoom() {
+        if (pickerOpen) closeNativePickerModal(false);
+        if (nativeActive || nativeWokenForPicker) await stopNativeShare(false);
+        releaseSessionLocks();
+        if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+        isSharing = false;
+        isSwitchingMode = false;
+        await stopP2PShare(false);
+        await stopSfuShare(false);
+        closeAllInboundP2P();
+        if (room) {
+          try { await room.disconnect(); } catch {}
+          room = null;
+        }
+        syncShareButtonUI();
+        for (const rec of tiles.values()) rec.el.remove();
+        tiles.clear();
+        pinnedKey = null;
+        audioBanner.classList.add("hidden");
+        p2pBanner.classList.add("hidden");
+        roomBanner.classList.add("hidden");
+        roomView.classList.add("hidden");
+        joinView.classList.remove("hidden");
+      }
+
+      btnLeave.onclick = leaveRoom;
+
+      async function connectToRoom({ name, roomName, password, nodeId, transport, forceNode = false }) {
+        const reqNode = (nodeId === "auto" || NODE_META[nodeId]) ? nodeId : "auto";
+        if (NODE_META[reqNode]) syncNodeSelection(reqNode);
+        syncTransportSelection(transport);
+
+        const resp = await fetch("/api/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, room: roomName, password, node: reqNode, forceNode: !!forceNode }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+
+        if (data.node && NODE_META[data.node]) {
+          syncNodeSelection(data.node);
+        }
+        localStorage.setItem("sfu_name", name);
+        localStorage.setItem("sfu_room", roomName);
+        localStorage.setItem("sfu_pw", password);
+        sessionCreds = { name, roomName: data.room, password };
+        currentRoomName = data.room;
+        if (data.nodeShort) currentNodeShort = data.nodeShort;
+        if (data.maxBitrate) currentNodeMaxBitrate = data.maxBitrate;
+        if (data.autoRouted && data.requestedNode && data.requestedNode !== data.node) {
+          showRoomErr(`房间「${data.room}」当前在 ${currentNodeShort} 节点活跃，已自动为你切换至该节点。`);
+          setTimeout(() => roomBanner.classList.add("hidden"), 5000);
+        }
+        if (data.uiVersion && data.uiVersion !== PAGE_UI_VERSION) {
+          if (!isSharing && sessionStorage.getItem("auto_reloaded_ver") !== data.uiVersion) {
+            sessionStorage.setItem("auto_reloaded_ver", data.uiVersion);
+            location.reload();
+            return;
+          }
+          showRoomErr("检测到新版本页面，请刷新浏览器以启用最新优化。");
+        }
+
+        netPill.textContent = `${currentNodeShort}节点: 连接中...`;
+
+        const nextRoom = new LK.Room({
+          adaptiveStream: false,
+          dynacast: false,
+          disconnectOnPageLeave: false,
+        });
+        acquireSessionLocks();
+
+        nextRoom.on(LK.RoomEvent.ConnectionStateChanged, (st) => {
+          if (room !== nextRoom) return;
+          if (st === LK.ConnectionState.Connected) setConnUI("已连接", "ok");
+          else if (st === LK.ConnectionState.Reconnecting) setConnUI("重连中...", "warn");
+          else setConnUI(String(st), "err");
+        });
+
+        nextRoom.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => {
+          if (room !== nextRoom) return;
+          if (!nextRoom.canPlaybackAudio) audioBanner.classList.remove("hidden");
+        });
+
+        nextRoom.on(LK.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
+          if (room !== nextRoom) return;
+          handleSignalMessage(payload, participant, topic);
+        });
+
+        nextRoom.on(LK.RoomEvent.TrackPublished, (pub, participant) => {
+          if (room !== nextRoom) return;
+          if (isOwnNativeHelper(participant)) {
+            syncOwnNativeSubscription(participant);
+            renderMembers();
+          }
+        });
+
+        nextRoom.on(LK.RoomEvent.TrackSubscribed, (track, pub, participant) => {
+          if (room !== nextRoom) return;
+          if (isOwnNativeHelper(participant)) {
+            const isAud = track.source === LK.Track.Source.ScreenShareAudio || track.kind === LK.Track.Kind.Audio;
+            if (isAud || !nativeSelfPreviewEnabled) {
+              if (pub && typeof pub.setSubscribed === "function") pub.setSubscribed(false);
+              syncOwnNativeSubscription(participant);
+              return;
+            }
+            const rec = ensureTile(participant, true, "sfu");
+            rec.isOwnNative = true;
+            rec.videoKind = "lk";
+            rec.videoTrack = track;
+            track.attach(rec.videoEl);
+            syncOwnNativeSubscription(participant);
+            return;
+          }
+          if (track.source === LK.Track.Source.ScreenShare || track.kind === LK.Track.Kind.Video) {
+            closeInboundP2P(participant.identity, false);
+            attachVideo(participant, track, false, "sfu");
+          } else if (track.source === LK.Track.Source.ScreenShareAudio || track.kind === LK.Track.Kind.Audio) {
+            attachAudio(participant, track, "sfu");
+          }
+        });
+
+        nextRoom.on(LK.RoomEvent.TrackUnsubscribed, (track, pub, participant) => {
+          if (room !== nextRoom) return;
+          if (isOwnNativeHelper(participant)) {
+            const rec = tiles.get(participant.identity);
+            if (rec && track.kind === LK.Track.Kind.Video) {
+              clearVideoFromTile(rec);
+            }
+            return;
+          }
+          if (track.kind === LK.Track.Kind.Video) detachVideo(participant, track, "sfu");
+          else if (track.kind === LK.Track.Kind.Audio) detachAudio(participant, track, "sfu");
+        });
+
+        nextRoom.on(LK.RoomEvent.LocalTrackPublished, (pub, participant) => {
+          if (room !== nextRoom) return;
+          if (pub.source === LK.Track.Source.ScreenShare && pub.track) {
+            attachVideo(participant, pub.track, true, "sfu");
+          }
+        });
+
+        nextRoom.on(LK.RoomEvent.LocalTrackUnpublished, (pub, participant) => {
+          if (room !== nextRoom) return;
+          if (pub.source === LK.Track.Source.ScreenShare && pub.track) {
+            detachVideo(participant, pub.track, "sfu");
+            if (!isSwitchingMode && localShareMode === "sfu") {
+              isSharing = false;
+              localShareMode = null;
+              syncShareButtonUI();
+            }
+          }
+        });
+
+        nextRoom.on(LK.RoomEvent.ParticipantConnected, (p) => {
+          if (room !== nextRoom) return;
+          if (isOwnNativeHelper(p)) {
+            syncOwnNativeSubscription(p);
+          }
+          renderMembers();
+          if (isSharing && localShareMode === "p2p" && localMediaStream && !getNativeOwner(p)) {
+            setTimeout(() => createOutboundP2P(p.identity), 250);
+          }
+        });
+
+        nextRoom.on(LK.RoomEvent.ParticipantDisconnected, (p) => {
+          if (room !== nextRoom) return;
+          closeOutboundP2P(p.identity);
+          closeInboundP2P(p.identity, true);
+          const rec = tiles.get(p.identity);
+          if (rec) {
+            clearVideoFromTile(rec);
+            clearAudioFromTile(rec);
+            rec.el.remove();
+            tiles.delete(p.identity);
+            if (pinnedKey === p.identity) pinnedKey = null;
+            updateLayout();
+          }
+          refreshP2pFallbackBanner();
+          renderMembers();
+        });
+
+        nextRoom.on(LK.RoomEvent.Disconnected, () => {
+          if (room !== nextRoom) return;
+          setConnUI("已断开", "err");
+        });
+
+        room = nextRoom;
+        await nextRoom.connect(data.wsUrl, data.token, { autoSubscribe: true });
+
+        roomLabel.textContent = currentRoomName;
+        setConnUI("已连接", "ok");
+        joinView.classList.add("hidden");
+        roomView.classList.remove("hidden");
+        updateLayout();
+        renderMembers();
+
+        try {
+          const u = new URL(location.href);
+          u.searchParams.set("room", currentRoomName);
+          u.searchParams.set("node", currentNode);
+          history.replaceState(null, "", u.toString());
+        } catch {}
+
+        setTimeout(() => sendSig({ t: "p2p-need" }), 300);
+
+        if (statsTimer) clearInterval(statsTimer);
+        statsTimer = setInterval(pollStats, 2000);
+        pollStats();
+      }
+
+      async function reconnectWithSettings(targetNode, targetTransport, broadcastSwitch = false) {
+        if (!sessionCreds || isSwitchingMode) return;
+        const prevNode = currentNode;
+        const prevTransport = currentTransport;
+        const wasSharing = isSharing;
+        const wasNative = nativeActive && !!window.__lastNativeStartCfg;
+        const prevNativeCfg = wasNative ? { ...window.__lastNativeStartCfg } : null;
+        const prevShareMode = localShareMode || (modeSelect.value === "sfu" ? "sfu" : "p2p");
+
+        isSwitchingMode = true;
+        setShareControlsDisabled(true);
+        setConnUI("切换中...", "warn");
+        if (broadcastSwitch) roomBanner.classList.add("hidden");
+
+        try {
+          if (broadcastSwitch && targetNode !== prevNode && room && room.state === LK.ConnectionState.Connected) {
+            await sendSig({ t: "node-switch", node: targetNode, by: sessionCreds.name });
+            await new Promise((r) => setTimeout(r, 160));
+          }
+          if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+          if (wasSharing) {
+            if (localShareMode === "p2p") await stopP2PShare(true);
+            else if (localShareMode === "sfu") await stopSfuShare(true);
+          }
+          if (wasNative) {
+            try { await fetch(NATIVE_API + "/api/stop", { method: "POST" }); } catch {}
+          }
+          closeAllInboundP2P();
+          if (room) {
+            const oldRoom = room;
+            room = null;
+            try { await oldRoom.disconnect(); } catch {}
+          }
+          for (const rec of tiles.values()) rec.el.remove();
+          tiles.clear();
+          pinnedKey = null;
+          ownNativeHelperId = null;
+          p2pBanner.classList.add("hidden");
+
+          await connectToRoom({
+            name: sessionCreds.name,
+            roomName: sessionCreds.roomName,
+            password: sessionCreds.password,
+            nodeId: targetNode,
+            transport: targetTransport,
+            forceNode: true,
+          });
+          roomBanner.classList.add("hidden");
+
+          if (wasNative && prevNativeCfg) {
+            try {
+              const nextCfg = buildNativeConfigFromBase(prevNativeCfg);
+              window.__lastNativeStartCfg = nextCfg;
+              const nr = await fetch(NATIVE_API + "/api/start", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(nextCfg),
+              });
+              if (nr.ok) {
+                nativeActive = true;
+                nativeStartGraceUntil = Date.now() + 8000;
+                startNativeHeartbeat();
+                syncShareButtonUI();
+              } else {
+                nativeActive = false;
+                syncShareButtonUI();
+              }
+            } catch {
+              nativeActive = false;
+              syncShareButtonUI();
+            }
+          } else if (wasSharing && localMediaStream) {
+            const vTrack = localMediaStream.getVideoTracks()[0];
+            if (vTrack && vTrack.readyState === "live") {
+              isSharing = true;
+              if (prevShareMode === "sfu") {
+                await startSfuFromStream();
+              } else {
+                await startP2PFromStream();
+              }
+            } else {
+              isSharing = false;
+              localShareMode = null;
+              syncShareButtonUI();
+            }
+          }
+        } catch (err) {
+          syncNodeSelection(prevNode);
+          syncTransportSelection(prevTransport);
+          showRoomErr("切换节点/传输协议失败：" + ((err && err.message) ? err.message : String(err)));
+        } finally {
+          isSwitchingMode = false;
+          setShareControlsDisabled(false);
+        }
+      }
+
+      nodeSelect.onchange = () => reconnectWithSettings(nodeSelect.value, transportSelect.value, true);
+      transportSelect.onchange = () => reconnectWithSettings(nodeSelect.value, transportSelect.value, false);
+
+      if (btnCopyWhip) {
+        btnCopyWhip.onclick = async () => {
+          if (!sessionCreds) return;
+          const ownerId = (room && room.localParticipant && room.localParticipant.identity) || "";
+          const whipUrl = `http://127.0.0.1:17885/whip?room=${encodeURIComponent(currentRoomName)}&node=${encodeURIComponent(currentNode)}&name=${encodeURIComponent(sessionCreds.name)}&ownerIdentity=${encodeURIComponent(ownerId)}`;
+          try {
+            await navigator.clipboard.writeText(whipUrl);
+            btnCopyWhip.textContent = "✓ 已复制 WHIP 地址（Bearer 填房间密码）";
+            setTimeout(() => { btnCopyWhip.textContent = "复制 OBS WHIP 服务器地址"; }, 2500);
+          } catch {
+            prompt("复制 OBS WHIP 服务器地址（Bearer 令牌填房间密码）：", whipUrl);
+          }
+        };
+      }
+
+      joinForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        joinErr.classList.add("hidden");
+        const name = inName.value.trim();
+        const roomName = inRoom.value.trim();
+        const password = inPw.value;
+        if (!name || !roomName || !password) return;
+
+        btnJoin.disabled = true;
+        btnJoin.textContent = "正在连接...";
+        try {
+          await connectToRoom({
+            name,
+            roomName,
+            password,
+            nodeId: (inNode && inNode.value) ? inNode.value : "auto",
+            transport: currentTransport,
+            forceNode: false,
+          });
+        } catch (err) {
+          let msg = (err && err.message) ? err.message : String(err);
+          if (/pc connection|ice|signal|could not establish/i.test(msg)) {
+            msg += "（请确认对应节点已放行 UDP 7882 和 TCP 7881，或尝试切换传输协议/节点）";
+          }
+          joinErr.textContent = msg;
+          joinErr.classList.remove("hidden");
+          if (room) { try { await room.disconnect(); } catch {} room = null; }
+        } finally {
+          btnJoin.disabled = false;
+          btnJoin.textContent = "进入房间";
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

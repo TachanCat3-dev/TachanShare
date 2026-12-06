@@ -1,0 +1,252 @@
+# TachanShare
+
+轻量、低延迟、支持高码率 60fps 与进程级语音隔离的自托管屏幕共享方案。
+
+基于 **LiveKit SFU + WebRTC + Go 原生 Windows 硬编推流器** 构建：观众无需安装任何软件，浏览器直接打开即可看；推流端可在浏览器原生共享与 **「⚡ 极速模式（Windows GPU 零拷贝硬编）」** 间无缝切换，并支持多中转节点自动定位与 OBS WHIP 直推。
+
+---
+
+## 核心特性
+
+### 1. 双模式共享 + 实时无感调参
+- **浏览器模式**：支持 SFU 中转与 P2P 直连（失败自动回退 SFU），零客户端依赖。
+- **⚡ 极速模式（Windows 原生客户端 `TachanShare.exe`）**：
+  - 通过 `tachanshare://` 自定义协议由网页一键唤醒，关闭网页后自动退出（无开机自启、无后台常驻）。
+  - 基于 `gfxcapture`（Windows Graphics Capture，绕过全屏游戏/DX12 遮挡降帧）+ `AV1 / H.265 / H.264` 硬件编码（自动探测 **NVENC → AMF → QSV → libx264**）。
+  - 支持最高 **1080p / 2K @ 60fps、4–60 Mbps**。
+  - **实时热更新（`/api/update`）**：推流期间在网页修改画质档位、帧率、码率上限、视频编码或开关声音，原地生效，无需重新选窗或重连房间（开关声音时视频 0 中断）。
+- **OBS WHIP 桥接**：内置本地 `/whip` 入口，可直接用 OBS 推流到任意 LiveKit 房间节点。
+
+### 2. Windows 进程级语音隔离（防语音回声）
+- **共享单个窗口**：通过 Windows 10 2004+ / Win11 WASAPI Process Loopback 仅捕获目标窗口所属进程的音频。
+- **共享整个屏幕**：自动启用多应用混音器，捕获游戏、音乐、浏览器等所有正常音频，同时自动排除常见语音软件进程（TeamSpeak、QQ/TIM、微信/企微、Discord、KOOK、OOPZ、YY、小黑盒语音、腾讯会议、Telegram、飞书、钉钉、Zoom、Teams、Skype 等），避免开黑语音回声。
+
+### 3. 跨境 / 高码率链路抗抖动与闭环拥塞控制
+- **90kHz 锁相 CFR 时钟（`rtpPllClock`）**：以精确 `90000/fps` 步进并按墙钟极缓锁相纠偏，消除管道调度抖动与时钟漂移引起的微卡顿。
+- **音频旁路平滑 Pacer**：视频走 LeakyBucket 平滑发送（按码率自适应突发倍率），Opus 音频旁路直通，视频关键帧不阻塞音频。
+- **上行 + 下行双向拥塞保护**：
+  - 上行监听 SFU 回传的 RTCP `NACK` / `ReceiverReport` / `PLI`；
+  - 下行由网页观众端检测丢包/冻结/高频重传，经 DataChannel 定向发送 `rx-cong` 反馈；
+  - 持续拥塞时自动阶梯降码率（最低 `4 Mbps`）并动态收紧 GOP（`2s → 1s → 0.5s`）加速断帧恢复；链路连续平稳 30 秒后再缓慢升回目标码率。
+- **观众端按 RTT 分级平滑缓冲**：动态调节 `jitterBufferTarget` 与 `playoutDelayHint`（音画同步），角标悬停可实时查看 `缓冲 / 抖动 / 重传 / 冻结 / RTT`。
+- **跨境 TLS 兼容**：客户端启用 `//go:debug tlsmlkem=0` 与经典曲线配置，避免 Go 1.24+ 后量子大 ClientHello 在部分网络环境下握手超时。
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    subgraph Host["推流端 (Windows)"]
+        WebHost["浏览器网页端<br/>(选窗 / 实时调参 / 房间控制)"]
+        Native["TachanShare.exe<br/>(Go + FFmpeg GPU 硬编 + WASAPI 混音)"]
+        OBS["OBS Studio (可选)<br/>WHIP 推流"]
+        WebHost -- "localhost:17885<br/>/api/sources, /api/start, /api/update" --> Native
+        OBS -- "POST /whip" --> Native
+    end
+
+    subgraph Primary["主入口服务器 (Nginx + API + 主 SFU)"]
+        Nginx["Nginx HTTPS / WSS"]
+        API["web/server.py<br/>Token 签发 & 跨节点房间定位"]
+        SFU1["LiveKit SFU (主节点)"]
+        Nginx --> API
+        Nginx -- "/rtc" --> SFU1
+        API -- "ListRooms (Admin JWT)" --> SFU1
+    end
+
+    subgraph Relay["扩展中转节点 (可选，多台)"]
+        SFU2["LiveKit SFU (高带宽节点)<br/>UDP 7882 / TCP 7881"]
+        API -. "ListRooms (Admin JWT)" .-> SFU2
+    end
+
+    subgraph Viewer["观众端 (任意设备浏览器)"]
+        WebViewer["Web UI<br/>(自适应缓冲 + rx-cong 拥塞反馈)"]
+    end
+
+    Native -- "WebRTC UDP/TCP 推流" --> SFU1
+    Native -. "切节点时直连" .-> SFU2
+    SFU1 -- "WebRTC 转发" --> WebViewer
+    SFU2 -. "WebRTC 转发" .-> WebViewer
+    WebViewer -- "DataChannel rx-cong" --> SFU1
+```
+
+---
+
+## 目录结构
+
+```text
+.
+├── client/                              # Windows 64 位原生推流器 (纯 Go, CGO_ENABLED=0)
+│   ├── go.mod / go.sum
+│   ├── main.go                          # 推流主流程、锁相时钟、Pacer、双向拥塞控制、热更新 API
+│   ├── audio_windows.go                 # WASAPI 进程级捕获 + 语音排除多应用混音器
+│   ├── sources_windows.go               # 显示器 / 窗口枚举与缩略图抓取
+│   ├── whip_bridge.go                   # 本地 OBS WHIP -> LiveKit 桥接
+│   └── win_windows.go                   # 高精度定时器、进程优先级、托盘图标、协议注册
+├── web/
+│   ├── server.py                        # 无状态 Token 签发 & 多节点房间自动定位 API
+│   ├── config.example.json              # 多节点配置模板（复制为 config.json 后填写）
+│   └── static/
+│       └── index.html                   # 单文件暗色 Web 前端（SFU/P2P + 极速模式 + 实时诊断）
+├── deploy/
+│   ├── livekit/
+│   │   ├── livekit.primary.example.yaml # 主节点 LiveKit 配置模板 (4000 包缓冲)
+│   │   └── livekit.relay.example.yaml   # 高码率中转节点模板 (6000 包缓冲)
+│   ├── nginx/
+│   │   ├── share-primary.conf           # 主入口 Nginx 配置（静态页 + /api/ + /rtc）
+│   │   └── share-relay.conf             # 扩展 SFU 节点 Nginx 配置（/rtc + /twirp/）
+│   ├── systemd/
+│   │   ├── livekit.service
+│   │   └── livekit-web.service
+│   └── sysctl-livekit.conf              # Linux UDP 缓冲与 BBR/fq 内核调优
+└── scripts/
+    ├── build-client.sh                  # 一键交叉编译 TachanShare.exe 并打包便携 ZIP
+    └── usage.txt                        # 绿色版客户端使用说明
+```
+
+---
+
+## 服务端完整部署步骤
+
+> 环境要求：Linux VPS（Debian 12/13 或 Ubuntu 22.04+），已解析域名并申请 HTTPS 证书（如 Certbot / acme.sh）。
+
+### 0. 开放防火墙端口（每个 SFU 节点）
+
+| 端口 | 协议 | 用途 |
+|---|---|---|
+| `443` | TCP | HTTPS 网页 / WSS 信令 |
+| `7881` | TCP | LiveKit WebRTC over TCP 回落 |
+| `7882` | UDP | LiveKit WebRTC 主媒体流（单端口 mux） |
+
+### 1. 内核网络参数调优（推荐所有节点执行）
+
+```bash
+sudo cp deploy/sysctl-livekit.conf /etc/sysctl.d/99-livekit.conf
+sudo sysctl --system
+```
+
+### 2. 安装并配置 LiveKit SFU
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin livekit
+sudo mkdir -p /opt/livekit/web/static/downloads
+
+# 从 LiveKit Releases 下载最新版 livekit-server（Linux amd64）
+curl -sSL https://get.livekit.io | sudo bash
+sudo cp "$(which livekit-server)" /opt/livekit/livekit-server
+
+# 生成 API Key / Secret
+/opt/livekit/livekit-server generate-keys
+```
+
+复制并编辑配置：
+
+```bash
+sudo cp deploy/livekit/livekit.primary.example.yaml /opt/livekit/livekit.yaml
+sudo nano /opt/livekit/livekit.yaml
+# 替换 YOUR_PUBLIC_IPV4 与生成的 API_KEY / API_SECRET
+```
+
+> **高码率提示**：若节点带宽充足且需要跑 `40–50 Mbps`（约 5300 包/秒），请将 `packet_buffer_size_video` 设为 `6000`（见 `livekit.relay.example.yaml`），避免高 RTT 下重传包超出缓冲窗口。
+
+安装并启动 systemd 服务：
+
+```bash
+sudo cp deploy/systemd/livekit.service /etc/systemd/system/
+sudo chown -R livekit:livekit /opt/livekit
+sudo chmod 600 /opt/livekit/livekit.yaml
+sudo systemctl daemon-reload
+sudo systemctl enable --now livekit.service
+sudo systemctl status livekit.service
+```
+
+### 3. 部署控制面 API 与 Web 前端（主入口节点）
+
+```bash
+sudo cp web/server.py /opt/livekit/web/server.py
+sudo cp web/static/index.html /opt/livekit/web/static/index.html
+sudo cp web/config.example.json /opt/livekit/web/config.json
+
+# 下载 LiveKit 浏览器 SDK 到静态目录
+sudo curl -fsSL "https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js" \
+  -o /opt/livekit/web/static/livekit-client.umd.min.js
+```
+
+编辑 `/opt/livekit/web/config.json`：
+- 修改 `room_password` 为你的房间访问密码；
+- 按实际部署的节点填写 `nodes`（`ws_url`、`api_key`、`api_secret`、`max_bitrate`）；
+- 若调整了节点 ID / 名称，同步修改 `web/static/index.html` 内的 `in-node`、`node-select` 与 `NODE_META`。
+
+启动控制面服务：
+
+```bash
+sudo cp deploy/systemd/livekit-web.service /etc/systemd/system/
+sudo chown -R livekit:livekit /opt/livekit/web
+sudo chmod 600 /opt/livekit/web/config.json
+sudo systemctl daemon-reload
+sudo systemctl enable --now livekit-web.service
+sudo systemctl status livekit-web.service
+```
+
+### 4. 配置 Nginx 反向代理
+
+```bash
+sudo cp deploy/nginx/share-primary.conf /etc/nginx/sites-available/share.conf
+sudo nano /etc/nginx/sites-available/share.conf
+# 替换 share.example.com 与 SSL 证书路径
+
+sudo ln -sf /etc/nginx/sites-available/share.conf /etc/nginx/sites-enabled/share.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+### 5. （可选）接入更多中转 SFU 节点
+
+1. 在新 VPS 上重复 **步骤 0–2**（使用 `deploy/livekit/livekit.relay.example.yaml`）；
+2. 在新 VPS 配置 `deploy/nginx/share-relay.conf`（反代 `/rtc` 与 `/twirp/livekit.RoomService/`，以便主节点跨服探测在线房间）；
+3. 将新节点的 `ws_url`、`api_key`、`api_secret`、`max_bitrate` 加入主节点 `/opt/livekit/web/config.json` 并重启 `livekit-web.service`。
+
+---
+
+## 编译与打包 Windows 原生客户端
+
+客户端为纯 Go 实现（零 CGO 依赖），可在 **Linux / macOS / Windows** 上直接交叉编译（需 Go 1.24+）：
+
+```bash
+# 仅编译 TachanShare.exe（输出到 dist/TachanShare.exe）
+./scripts/build-client.sh
+
+# 同时打包便携绿色版 dist/TachanShare-Win64.zip（需准备支持 gfxcapture 与硬件编码的 Windows ffmpeg.exe）
+FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
+```
+
+> **FFmpeg 要求**：请使用较新的 Windows 64 位 FFmpeg 构建（如 BtbN / gyan.dev 8.x+ release），确保内置 `gfxcapture` 滤镜及 `av1_nvenc / hevc_nvenc / h264_nvenc / amf / qsv`。
+
+将打包好的 `dist/TachanShare-Win64.zip` 放到主入口服务器的 `/opt/livekit/web/static/downloads/TachanShare-Win64.zip`，网页端点击「⚡ 极速」未检测到本地客户端时即可直接提供一键下载。
+
+---
+
+## 客户端使用说明（给团队成员）
+
+1. 下载并**完整解压** `TachanShare-Win64.zip` 到固定目录（如 `D:\TachanShare`），保持 `TachanShare.exe` 与 `ffmpeg.exe` 同目录。
+2. 双击运行一次 `TachanShare.exe` 完成协议注册（免管理员权限；或在命令行执行 `TachanShare.exe -register-only`）。
+3. 浏览器打开你的共享站点进入房间 → 打开「⚡ 极速」→ 点击「开始共享屏幕」（首次弹窗勾选「始终允许打开 TachanShare」）。
+4. **OBS WHIP 推流**：保持 `TachanShare.exe` 运行，点击网页右上角「⚙ 高级 → 复制 OBS WHIP 服务器地址」，在 OBS 推流设置中选择服务 `WHIP`，粘贴服务器地址，Bearer 令牌填房间密码。
+5. **卸载**：运行 `TachanShare.exe -unregister` 清理协议注册表后直接删除文件夹即可。
+
+---
+
+## 常见问题排查
+
+- **跨境高 RTT 下偶尔卡顿 / 丢包**：
+  - 优先使用低延迟或高带宽节点；若校园网/运营商对 UDP 限速，可在网页右上角「⚙ 高级 → 传输协议」切换为 **强制 TCP**。
+  - 若观众侧出现持续丢包/冻结，极速模式会自动触发「拥塞保护」阶梯降码率与短 GOP，保证 60fps 不锁死。
+- **高码率（40–50 Mbps）出现重传雪崩**：
+  - 确认中转节点 `livekit.yaml` 中 `packet_buffer_size_video` 已设为 `6000` 并已应用 `deploy/sysctl-livekit.conf`。
+- **单窗/全屏声音未捕获**：
+  - 进程级 WASAPI Loopback 需要 Windows 10 2004（Build 19041）或更高版本；目标应用在开始捕获后产生声音即可被混音器动态挂载。
+
+---
+
+## License
+
+[MIT](./LICENSE)

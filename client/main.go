@@ -1,0 +1,2132 @@
+//go:debug tlsmlkem=0
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"math/bits"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/livekit/mediatransportutil/pkg/pacer"
+	"github.com/livekit/protocol/livekit"
+	lksdk "github.com/livekit/server-sdk-go/v2"
+	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+	"github.com/pion/webrtc/v4/pkg/media/h264reader"
+	"github.com/pion/webrtc/v4/pkg/media/h265reader"
+	"github.com/pion/webrtc/v4/pkg/media/ivfreader"
+)
+
+type tokenResp struct {
+	Token      string `json:"token"`
+	WsURL      string `json:"wsUrl"`
+	Room       string `json:"room"`
+	Node       string `json:"node"`
+	NodeShort  string `json:"nodeShort"`
+	MaxBitrate int    `json:"maxBitrate"`
+	Error      string `json:"error"`
+}
+
+type ShareConfig struct {
+	Server     string `json:"server"`
+	Name       string `json:"name"`
+	Room       string `json:"room"`
+	Password   string `json:"password"`
+	Node       string `json:"node"`
+	TargetType string `json:"targetType"` // "monitor" (default) or "window"
+	Monitor    int    `json:"monitor"`
+	HMonitor   string `json:"hmonitor"`   // decimal uint64 HMONITOR string
+	HWND       string `json:"hwnd"`       // decimal uint64 HWND string
+	Res        string `json:"res"`        // "1080p", "1440p", "720p"
+	FPS        int    `json:"fps"`        // 60 or 30
+	Mbps       int    `json:"mbps"`       // 4..25
+	Codec      string `json:"codec"`      // "h265" or "h264"
+	Capture    string `json:"capture"`    // "auto", "gfxcapture", "ddagrab"
+	Audio         bool   `json:"audio"`         // capture Windows desktop audio (WASAPI loopback)
+	OwnerIdentity string `json:"ownerIdentity"` // browser participant identity owning this native publisher
+	FFmpeg        string `json:"ffmpeg"`
+	AutoExit   bool   `json:"autoExit"`
+}
+
+type SessionState struct {
+	mu            sync.Mutex
+	gen           uint64
+	running       bool
+	status        string
+	fps           int64
+	kbps          int64
+	codec         string
+	encoder       string
+	res           string
+	audio         bool
+	mbps          int
+	lim           string
+	targetType    string
+	targetLabel   string
+	roomURL       string
+	roomName      string
+	node          string
+	autoExit      bool
+	lastHeartbeat int64
+	activeCfg     ShareConfig
+	updateCh      chan ShareConfig
+	cancel        context.CancelFunc
+	done          chan struct{}
+	tray          *trayIcon
+	shutdownFn    func()
+}
+
+func (s *SessionState) snapshot() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	regOk, regCmd := isProtocolRegistered()
+	return map[string]any{
+		"running":     s.running,
+		"status":      s.status,
+		"fps":         atomic.LoadInt64(&s.fps),
+		"kbps":        atomic.LoadInt64(&s.kbps),
+		"codec":       s.codec,
+		"encoder":     s.encoder,
+		"res":         s.res,
+		"audio":       s.audio,
+		"mbps":        s.mbps,
+		"lim":         s.lim,
+		"targetType":  s.targetType,
+		"targetLabel": s.targetLabel,
+		"room":        s.roomName,
+		"node":        s.node,
+		"roomUrl":     s.roomURL,
+		"autoExit":    s.autoExit,
+		"registered":  regOk,
+		"regCommand":  regCmd,
+	}
+}
+
+func setupLogging() {
+	logPath := filepath.Join(os.TempDir(), "TachanShare.log")
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err == nil {
+		log.SetOutput(f)
+	}
+}
+
+func findFFmpeg(explicit string) string {
+	if explicit != "" {
+		if _, err := os.Stat(explicit); err == nil {
+			return explicit
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		cand := filepath.Join(filepath.Dir(exe), "ffmpeg.exe")
+		if _, err := os.Stat(cand); err == nil {
+			return cand
+		}
+	}
+	if p, err := exec.LookPath("ffmpeg"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		matches, _ := filepath.Glob(filepath.Join(home, "AppData", "Local", "hermes", "tools", "ffmpeg-*", "bin", "ffmpeg.exe"))
+		if len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return "ffmpeg"
+}
+
+func fetchToken(cfg ShareConfig) (*tokenResp, error) {
+	reqMap := map[string]string{
+		"name":     cfg.Name,
+		"room":     cfg.Room,
+		"password": cfg.Password,
+		"node":     cfg.Node,
+	}
+	if strings.TrimSpace(cfg.OwnerIdentity) != "" {
+		reqMap["ownerIdentity"] = strings.TrimSpace(cfg.OwnerIdentity)
+	}
+	body, _ := json.Marshal(reqMap)
+	url := strings.TrimRight(cfg.Server, "/") + "/api/token"
+	trp := http.DefaultTransport.(*http.Transport).Clone()
+	trp.TLSClientConfig = &tls.Config{
+		CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+	}
+	client := &http.Client{Timeout: 12 * time.Second, Transport: trp}
+	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var tr tokenResp
+	if err := json.Unmarshal(raw, &tr); err != nil {
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+	if resp.StatusCode != 200 || tr.Token == "" {
+		if tr.Error != "" {
+			return nil, fmt.Errorf("%s", tr.Error)
+		}
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return &tr, nil
+}
+
+func parseUint64Str(s string) uint64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func computeOutputSize(srcW, srcH int, res string) (int, int) {
+	boxW, boxH := 1920, 1080
+	switch strings.ToLower(res) {
+	case "720p":
+		boxW, boxH = 1280, 720
+	case "1440p", "native":
+		boxW, boxH = 2560, 1440
+	default:
+		boxW, boxH = 1920, 1080
+	}
+	if srcW <= 0 || srcH <= 0 {
+		return boxW, boxH
+	}
+	maxW, maxH := boxW, boxH
+	if srcH > srcW {
+		// Portrait monitor/window: preserve orientation within the same pixel budget.
+		maxW, maxH = boxH, boxW
+	}
+	outW, outH := srcW, srcH
+	if outW > maxW || outH > maxH {
+		scaleW := float64(maxW) / float64(srcW)
+		scaleH := float64(maxH) / float64(srcH)
+		scale := scaleW
+		if scaleH < scale {
+			scale = scaleH
+		}
+		outW = int(float64(srcW)*scale + 0.5)
+		outH = int(float64(srcH)*scale + 0.5)
+	}
+	// NVENC requires even width/height >= 64.
+	outW = outW &^ 1
+	outH = outH &^ 1
+	if outW < 64 {
+		outW = 64
+	}
+	if outH < 64 {
+		outH = 64
+	}
+	return outW, outH
+}
+
+type encoderChoice struct {
+	codec   string // "av1", "h265", "h264"
+	encoder string // e.g. "av1_nvenc", "hevc_amf", "libx264"
+	diag    string // e.g. "原生硬编(AV1 NVENC)"
+	hwZero  bool   // true for NVENC direct d3d11 input
+	pixFmt  string // "" if hwZero, "nv12" for AMF/QSV, "yuv420p" for libx264
+}
+
+var (
+	encProbeMu    sync.Mutex
+	encProbeCache = map[string]encoderChoice{}
+)
+
+func probeOneEncoder(ffmpegPath, encoder string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	pix := "nv12"
+	if encoder == "libx264" {
+		pix = "yuv420p"
+	}
+	cmd := exec.CommandContext(ctx, ffmpegPath,
+		"-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "color=c=black:s=256x256:r=30",
+		"-frames:v", "1", "-pix_fmt", pix,
+		"-c:v", encoder, "-f", "null", "-",
+	)
+	configureHiddenCmd(cmd)
+	return cmd.Run() == nil
+}
+
+func selectEncoder(ffmpegPath, reqCodec string) encoderChoice {
+	req := strings.ToLower(strings.TrimSpace(reqCodec))
+	switch req {
+	case "h264", "h265", "av1":
+	default:
+		req = "av1"
+	}
+
+	cacheKey := ffmpegPath + "|" + req
+	encProbeMu.Lock()
+	if cached, ok := encProbeCache[cacheKey]; ok {
+		encProbeMu.Unlock()
+		return cached
+	}
+	encProbeMu.Unlock()
+
+	av1List := []encoderChoice{
+		{codec: "av1", encoder: "av1_nvenc", diag: "原生硬编(AV1 NVENC)", hwZero: true},
+		{codec: "av1", encoder: "av1_amf", diag: "原生硬编(AV1 AMF)", pixFmt: "nv12"},
+		{codec: "av1", encoder: "av1_qsv", diag: "原生硬编(AV1 QSV)", pixFmt: "nv12"},
+	}
+	h265List := []encoderChoice{
+		{codec: "h265", encoder: "hevc_nvenc", diag: "原生硬编(H265 NVENC)", hwZero: true},
+		{codec: "h265", encoder: "hevc_amf", diag: "原生硬编(H265 AMF)", pixFmt: "nv12"},
+		{codec: "h265", encoder: "hevc_qsv", diag: "原生硬编(H265 QSV)", pixFmt: "nv12"},
+	}
+	h264List := []encoderChoice{
+		{codec: "h264", encoder: "h264_nvenc", diag: "原生硬编(H264 NVENC)", hwZero: true},
+		{codec: "h264", encoder: "h264_amf", diag: "原生硬编(H264 AMF)", pixFmt: "nv12"},
+		{codec: "h264", encoder: "h264_qsv", diag: "原生硬编(H264 QSV)", pixFmt: "nv12"},
+		{codec: "h264", encoder: "libx264", diag: "原生软编(H264 CPU)", pixFmt: "yuv420p"},
+	}
+
+	var candidates []encoderChoice
+	switch req {
+	case "h264":
+		candidates = h264List
+	case "h265":
+		candidates = append(candidates, h265List...)
+		candidates = append(candidates, h264List...)
+	default:
+		candidates = append(candidates, av1List...)
+		candidates = append(candidates, h265List...)
+		candidates = append(candidates, h264List...)
+	}
+
+	chosen := h264List[len(h264List)-1]
+	for _, cand := range candidates {
+		if probeOneEncoder(ffmpegPath, cand.encoder) {
+			chosen = cand
+			log.Printf("[encoder] requested=%s -> selected=%s (%s)", req, cand.encoder, cand.codec)
+			break
+		}
+		log.Printf("[encoder] probe failed: %s", cand.encoder)
+	}
+
+	encProbeMu.Lock()
+	encProbeCache[cacheKey] = chosen
+	encProbeMu.Unlock()
+	return chosen
+}
+
+func buildFFmpegArgs(cfg ShareConfig, ffmpegPath string, gopMs int) ([]string, int, int, string, string, string, string) {
+	fps := cfg.FPS
+	if fps <= 0 {
+		fps = 60
+	}
+	mbps := cfg.Mbps
+	if mbps <= 0 {
+		mbps = 8
+	}
+
+	targetType := strings.ToLower(strings.TrimSpace(cfg.TargetType))
+	hwnd := parseUint64Str(cfg.HWND)
+	hmon := parseUint64Str(cfg.HMonitor)
+	if targetType == "" {
+		if hwnd > 0 {
+			targetType = "window"
+		} else {
+			targetType = "monitor"
+		}
+	}
+
+	srcW, srcH, targetLabel := getTargetNativeSize(targetType, cfg.Monitor, hmon, hwnd)
+	w, h := computeOutputSize(srcW, srcH, cfg.Res)
+
+	capMode := strings.ToLower(cfg.Capture)
+	if targetType == "window" {
+		capMode = "gfxcapture"
+	} else if capMode == "" || capMode == "auto" {
+		capMode = "gfxcapture"
+	}
+
+	var filter string
+	if capMode == "ddagrab" && targetType == "monitor" {
+		filter = fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=1", cfg.Monitor, fps)
+		if srcW > 0 && srcH > 0 {
+			w, h = srcW&^1, srcH&^1
+		}
+	} else {
+		capMode = "gfxcapture"
+		var srcSel string
+		if targetType == "window" && hwnd > 0 {
+			srcSel = fmt.Sprintf("hwnd=%d", hwnd)
+		} else if hmon > 0 {
+			srcSel = fmt.Sprintf("hmonitor=%d", hmon)
+		} else {
+			srcSel = fmt.Sprintf("monitor_idx=%d", cfg.Monitor)
+		}
+		// Give gfxcapture a small jitter margin (~8%) so 16.1ms frames from 60fps videos/games aren't dropped by a strict 16.67ms gate.
+		capMaxFPS := fps + max(2, fps/12)
+		// resize_mode=scale_aspect avoids top-left cropping when capturing a 2560x1440 monitor or resizable window into 1080p/720p.
+		// scale_mode=bilinear keeps D3D11 scaling fast enough for steady 60fps capture without stalling on bicubic.
+		filter = fmt.Sprintf("gfxcapture=%s:max_framerate=%d:width=%d:height=%d:resize_mode=scale_aspect:scale_mode=bilinear:capture_cursor=1:display_border=0", srcSel, capMaxFPS, w, h)
+	}
+
+	// Clamp inter-frame PTS gaps to <=500ms so brief static pauses aren't squashed (avoiding
+	// fps dips and RTCP clock skew), while a multi-second DWM/GPU stall still won't trigger a
+	// multi-second CFR frame-duplication burst when capture resumes.
+	filter = filter + ",setpts='if(eq(N,0),0,PREV_OUTPTS+min(PTS-PREV_INPTS,0.5/TB))'"
+
+	choice := selectEncoder(ffmpegPath, cfg.Codec)
+	codec := choice.codec
+	encName := choice.encoder
+	if !choice.hwZero && choice.pixFmt != "" {
+		filter = filter + ",hwdownload,format=bgra,format=" + choice.pixFmt
+	}
+
+	// Use exact target bitrate with CFR output (-r <fps> -fps_mode cfr) so CBR saturates the
+	// requested Mbps even when gfxcapture runs at slightly higher max_framerate for VSync margin.
+	encKbps := mbps * 1000
+	br := fmt.Sprintf("%dk", encKbps)
+	// Tight VBV (~3 frames) + -ldkfs 3 keeps IDR keyframes small (~30-100KB) so they drain quickly
+	// over cross-border UDP links without pacer head-of-line stalls.
+	buf := fmt.Sprintf("%dk", max(300, encKbps*3/fps))
+	// Dynamic GOP: 2s when link is clean (low burst), tightening to 1s / 0.5s under congestion
+	// so viewers recover from dropped packets in <=0.5-1s even without on-demand FFmpeg PLI.
+	if gopMs <= 0 {
+		gopMs = 2000
+	}
+	gopFrames := max(15, (fps*gopMs+500)/1000)
+	gop := strconv.Itoa(gopFrames)
+
+	args := []string{
+		"-hide_banner", "-loglevel", "warning",
+		"-init_hw_device", "d3d11va=d3d",
+		"-filter_hw_device", "d3d",
+		"-filter_complex", filter,
+		"-r", strconv.Itoa(fps),
+		"-fps_mode", "cfr",
+	}
+
+	// NOTE: Keep -spatial-aq OFF across NVENC codecs — Spatial AQ submits CUDA compute kernels
+	// onto the 3D/Compute queue and stalls to single-digit FPS under DX12 games/Unity.
+	switch encName {
+	case "av1_nvenc":
+		args = append(args,
+			"-c:v", "av1_nvenc",
+			"-preset", "p1", "-tune", "ull", "-zerolatency", "1",
+			"-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-ldkfs", "3", "-forced-idr", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "ivf", "pipe:1",
+		)
+	case "av1_amf":
+		args = append(args,
+			"-c:v", "av1_amf",
+			"-usage", "ultralowlatency", "-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-header_insertion_mode", "gop", "-forced_idr", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "ivf", "pipe:1",
+		)
+	case "av1_qsv":
+		args = append(args,
+			"-c:v", "av1_qsv",
+			"-preset", "veryfast", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-forced_idr", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "ivf", "pipe:1",
+		)
+	case "hevc_nvenc":
+		args = append(args,
+			"-c:v", "hevc_nvenc",
+			"-preset", "p1", "-tune", "ull", "-zerolatency", "1",
+			"-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-ldkfs", "3", "-forced-idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "hevc", "pipe:1",
+		)
+	case "hevc_amf":
+		args = append(args,
+			"-c:v", "hevc_amf",
+			"-usage", "ultralowlatency", "-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-header_insertion_mode", "idr", "-forced_idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "hevc", "pipe:1",
+		)
+	case "hevc_qsv":
+		args = append(args,
+			"-c:v", "hevc_qsv",
+			"-preset", "veryfast", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-forced_idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "hevc", "pipe:1",
+		)
+	case "h264_nvenc":
+		args = append(args,
+			"-c:v", "h264_nvenc",
+			"-preset", "p1", "-tune", "ull", "-zerolatency", "1",
+			"-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-ldkfs", "3", "-profile:v", "baseline", "-forced-idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "h264", "pipe:1",
+		)
+	case "h264_amf":
+		args = append(args,
+			"-c:v", "h264_amf",
+			"-usage", "ultralowlatency", "-rc", "cbr", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-forced_idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "h264", "pipe:1",
+		)
+	case "h264_qsv":
+		args = append(args,
+			"-c:v", "h264_qsv",
+			"-preset", "veryfast", "-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-profile:v", "baseline", "-forced_idr", "1", "-aud", "1",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "h264", "pipe:1",
+		)
+	default:
+		encName = "libx264"
+		codec = "h264"
+		args = append(args,
+			"-c:v", "libx264",
+			"-preset", "ultrafast", "-tune", "zerolatency",
+			"-b:v", br, "-maxrate", br, "-bufsize", buf,
+			"-g", gop, "-bf", "0", "-profile:v", "baseline",
+			"-x264-params", "aud=1:repeat-headers=1:scenecut=0",
+			"-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+			"-flush_packets", "1", "-f", "h264", "pipe:1",
+		)
+	}
+	return args, w, h, codec, fmt.Sprintf("%s+%s", capMode, encName), choice.diag, targetLabel
+}
+
+// rtpPllClock generates steady 90kHz RTP timestamps gently phase-locked to wall-clock time.
+// This eliminates FFmpeg pipe scheduling jitter (micro-judder) and prevents server-sdk-go's
+// <1ms clamping from drifting the video RTP clock ahead of real time & audio.
+type rtpPllClock struct {
+	fps          int
+	nominalTicks float64
+	started      bool
+	startWall    time.Time
+	curFloat     float64
+	lastUint     uint32
+}
+
+func newRTPPllClock(fps int) *rtpPllClock {
+	if fps <= 0 {
+		fps = 60
+	}
+	return &rtpPllClock{
+		fps:          fps,
+		nominalTicks: 90000.0 / float64(fps),
+	}
+}
+
+func (c *rtpPllClock) setFPS(fps int) {
+	if fps <= 0 {
+		fps = 60
+	}
+	c.fps = fps
+	c.nominalTicks = 90000.0 / float64(fps)
+}
+
+func (c *rtpPllClock) next(now time.Time) uint32 {
+	const (
+		baseRTP     = 100000.0
+		minStep     = 180.0   // 2ms minimum forward step (strictly > 1ms Duration floor)
+		maxGentle   = 15.0    // <=0.167ms/frame gentle PLL trim (invisible judder, zero long-term drift)
+		snapThresh  = 22500.0 // >250ms real capture pause -> recover back to wall clock quickly
+		maxSnapStep = 45000.0 // cap single-frame jump at 500ms
+	)
+	if !c.started {
+		c.started = true
+		c.startWall = now
+		c.curFloat = baseRTP
+		c.lastUint = uint32(baseRTP)
+		return c.lastUint
+	}
+
+	wallRTP := baseRTP + now.Sub(c.startWall).Seconds()*90000.0
+	expected := c.curFloat + c.nominalTicks
+	errTicks := wallRTP - expected
+
+	var step float64
+	if math.Abs(errTicks) > snapThresh {
+		step = c.nominalTicks + errTicks
+		if step < minStep {
+			step = minStep
+		}
+		if step > maxSnapStep {
+			step = maxSnapStep
+		}
+	} else {
+		adj := errTicks * 0.02
+		if adj > maxGentle {
+			adj = maxGentle
+		} else if adj < -maxGentle {
+			adj = -maxGentle
+		}
+		step = c.nominalTicks + adj
+		if step < minStep {
+			step = minStep
+		}
+	}
+
+	c.curFloat += step
+	ts := uint32(int64(math.Round(c.curFloat)))
+	delta := ts - c.lastUint
+	if delta < 180 || delta > (1<<31) {
+		ts = c.lastUint + 180
+	}
+	if ts == 0 {
+		ts = 1
+	}
+	c.lastUint = ts
+	return ts
+}
+
+func streamAV1(ctx context.Context, r io.Reader, track *lksdk.LocalTrack, pll *rtpPllClock, frameCounter, byteCounter *int64) error {
+	ir, _, err := ivfreader.NewWith(r)
+	if err != nil {
+		return err
+	}
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		frame, _, err := ir.ParseNextFrame()
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		if len(frame) == 0 {
+			continue
+		}
+		atomic.AddInt64(frameCounter, 1)
+		atomic.AddInt64(byteCounter, int64(len(frame)))
+		if err := track.WriteSample(media.Sample{
+			Data:            frame,
+			PacketTimestamp: pll.next(time.Now()),
+			Duration:        time.Millisecond,
+		}, nil); err != nil {
+			return err
+		}
+	}
+}
+
+func isH265VCL(nalType h265reader.NalUnitType) bool {
+	return nalType <= 31
+}
+
+type audioBypassPacer struct {
+	video pacer.Pacer
+	audio pacer.Pacer
+}
+
+func (p *audioBypassPacer) Start() {
+	p.video.Start()
+	p.audio.Start()
+}
+
+func (p *audioBypassPacer) Stop() {
+	p.video.Stop()
+	p.audio.Stop()
+}
+
+func (p *audioBypassPacer) SetInterval(interval time.Duration) {
+	p.video.SetInterval(interval)
+	p.audio.SetInterval(interval)
+}
+
+func (p *audioBypassPacer) SetBitrate(bitrate int) {
+	p.video.SetBitrate(bitrate)
+	p.audio.SetBitrate(bitrate)
+}
+
+func (p *audioBypassPacer) Enqueue(pkt *pacer.Packet) {
+	// Bypass video leaky bucket for Opus (PT 111) / RED (PT 63) so video keyframes never block audio.
+	if pkt != nil && pkt.Header != nil && (pkt.Header.PayloadType == 111 || pkt.Header.PayloadType == 63) {
+		p.audio.Enqueue(pkt)
+		return
+	}
+	p.video.Enqueue(pkt)
+}
+
+type audioBypassPacerFactory struct {
+	videoFactory pacer.Factory
+	audioFactory pacer.Factory
+	mu           sync.Mutex
+	pacers       []*audioBypassPacer
+}
+
+func (f *audioBypassPacerFactory) NewPacer() (pacer.Pacer, error) {
+	v, err := f.videoFactory.NewPacer()
+	if err != nil {
+		return nil, err
+	}
+	a, err := f.audioFactory.NewPacer()
+	if err != nil {
+		return nil, err
+	}
+	p := &audioBypassPacer{video: v, audio: a}
+	f.mu.Lock()
+	f.pacers = append(f.pacers, p)
+	f.mu.Unlock()
+	return p, nil
+}
+
+func (f *audioBypassPacerFactory) SetVideoBitrate(bitrate int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.pacers {
+		p.video.SetBitrate(bitrate)
+	}
+}
+
+func calcVideoPacerBitrate(mbps int) int {
+	if mbps < 4 {
+		mbps = 4
+	}
+	mult := 1.35
+	if mbps > 15 {
+		// Tighter headroom above 15 Mbps prevents 50M streams from bursting at 68M+ and flooding routers/SFU buffers.
+		mult = 1.15
+	}
+	pb := int(float64(mbps)*1_000_000*mult) + 1_000_000
+	if pb < 6_000_000 {
+		pb = 6_000_000
+	}
+	return pb
+}
+
+// rtcpCongestionMonitor tracks incoming RTCP NACK / ReceiverReport loss / PLI feedback
+// from LiveKit SFU so TachanShare can detect link saturation (e.g. 50Mbps on a 30Mbps uplink)
+// and automatically step down FFmpeg bitrate before an infinite retransmission storm develops.
+type rtcpCongestionMonitor struct {
+	nackPkts    int64
+	pliCount    int64
+	maxFracLost uint32
+}
+
+func (m *rtcpCongestionMonitor) recordLoss(frac uint8) {
+	v := uint32(frac)
+	for {
+		cur := atomic.LoadUint32(&m.maxFracLost)
+		if v <= cur {
+			return
+		}
+		if atomic.CompareAndSwapUint32(&m.maxFracLost, cur, v) {
+			return
+		}
+	}
+}
+
+func (m *rtcpCongestionMonitor) snapshotAndReset() (nackPkts, pliCount int64, maxFracLost uint8) {
+	nackPkts = atomic.SwapInt64(&m.nackPkts, 0)
+	pliCount = atomic.SwapInt64(&m.pliCount, 0)
+	maxFracLost = uint8(atomic.SwapUint32(&m.maxFracLost, 0))
+	return
+}
+
+type rtcpCongestionInterceptor struct {
+	interceptor.NoOp
+	mon *rtcpCongestionMonitor
+}
+
+func (ci *rtcpCongestionInterceptor) BindRTCPReader(reader interceptor.RTCPReader) interceptor.RTCPReader {
+	return interceptor.RTCPReaderFunc(func(b []byte, a interceptor.Attributes) (int, interceptor.Attributes, error) {
+		n, attr, err := reader.Read(b, a)
+		if err == nil && n > 0 && ci.mon != nil {
+			if pkts, uerr := rtcp.Unmarshal(b[:n]); uerr == nil {
+				for _, pkt := range pkts {
+					switch p := pkt.(type) {
+					case *rtcp.TransportLayerNack:
+						var cnt int64
+						for _, np := range p.Nacks {
+							cnt += 1 + int64(bits.OnesCount16(uint16(np.LostPackets)))
+						}
+						if cnt > 0 {
+							atomic.AddInt64(&ci.mon.nackPkts, cnt)
+						}
+					case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+						atomic.AddInt64(&ci.mon.pliCount, 1)
+					case *rtcp.ReceiverReport:
+						for _, rep := range p.Reports {
+							ci.mon.recordLoss(rep.FractionLost)
+						}
+					}
+				}
+			}
+		}
+		return n, attr, err
+	})
+}
+
+type rtcpCongestionFactory struct {
+	mon *rtcpCongestionMonitor
+}
+
+func (f *rtcpCongestionFactory) NewInterceptor(_ string) (interceptor.Interceptor, error) {
+	return &rtcpCongestionInterceptor{mon: f.mon}, nil
+}
+
+type viewerCongestionReport struct {
+	Type        string  `json:"t"`
+	Target      string  `json:"target"`
+	LossPct     float64 `json:"lossPct"`
+	FreezeDelta int     `json:"freezeDelta"`
+	NackDelta   int     `json:"nackDelta"`
+	FPS         int     `json:"fps"`
+}
+
+// viewerCongestionMonitor aggregates downstream congestion feedback sent by remote web viewers
+// over LiveKit DataChannel so TachanShare reacts even when publisher->SFU uplink has 0% loss
+// but SFU->viewer downlink is saturated (e.g. cross-ocean 30M VPS bottleneck).
+type viewerCongestionMonitor struct {
+	mu       sync.Mutex
+	reports  int
+	maxLoss  float64
+	freezes  int
+	maxNack  int
+}
+
+func (m *viewerCongestionMonitor) record(r viewerCongestionReport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reports++
+	if r.LossPct > m.maxLoss {
+		m.maxLoss = r.LossPct
+	}
+	if r.FreezeDelta > 0 {
+		m.freezes += r.FreezeDelta
+	}
+	if r.NackDelta > m.maxNack {
+		m.maxNack = r.NackDelta
+	}
+}
+
+func (m *viewerCongestionMonitor) snapshotAndReset() (reports int, maxLoss float64, freezes int, maxNack int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reports, maxLoss, freezes, maxNack = m.reports, m.maxLoss, m.freezes, m.maxNack
+	m.reports, m.maxLoss, m.freezes, m.maxNack = 0, 0, 0, 0
+	return
+}
+
+func streamH265(ctx context.Context, r io.Reader, track *lksdk.LocalTrack, pll *rtpPllClock, frameCounter, byteCounter *int64) error {
+	hr, err := h265reader.NewReader(r)
+	if err != nil {
+		return err
+	}
+	var au bytes.Buffer
+	hasVCL := false
+	var frameTS time.Time
+
+	flush := func() error {
+		if au.Len() == 0 {
+			return nil
+		}
+		ts := frameTS
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		data := append([]byte(nil), au.Bytes()...)
+		au.Reset()
+		hasVCL = false
+		frameTS = time.Time{}
+		atomic.AddInt64(frameCounter, 1)
+		atomic.AddInt64(byteCounter, int64(len(data)))
+		return track.WriteSample(media.Sample{
+			Data:            data,
+			PacketTimestamp: pll.next(ts),
+			Duration:        time.Millisecond,
+		}, nil)
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		nal, err := hr.NextNAL()
+		if err != nil {
+			if err == io.EOF {
+				_ = flush()
+				return nil
+			}
+			return err
+		}
+		nt := uint8(nal.NalUnitType)
+		if hasVCL && (nt == 35 || nt == 32 || nt == 33 || nt <= 31) {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		au.Write([]byte{0, 0, 0, 1})
+		au.Write(nal.Data)
+		if nt <= 31 {
+			if !hasVCL {
+				frameTS = time.Now()
+			}
+			hasVCL = true
+		}
+	}
+}
+
+func streamH264(ctx context.Context, r io.Reader, track *lksdk.LocalTrack, pll *rtpPllClock, frameCounter, byteCounter *int64) error {
+	hr, err := h264reader.NewReader(r)
+	if err != nil {
+		return err
+	}
+	var au bytes.Buffer
+	hasVCL := false
+	var frameTS time.Time
+
+	flush := func() error {
+		if au.Len() == 0 {
+			return nil
+		}
+		ts := frameTS
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		data := append([]byte(nil), au.Bytes()...)
+		au.Reset()
+		hasVCL = false
+		frameTS = time.Time{}
+		atomic.AddInt64(frameCounter, 1)
+		atomic.AddInt64(byteCounter, int64(len(data)))
+		return track.WriteSample(media.Sample{
+			Data:            data,
+			PacketTimestamp: pll.next(ts),
+			Duration:        time.Millisecond,
+		}, nil)
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		nal, err := hr.NextNAL()
+		if err != nil {
+			if err == io.EOF {
+				_ = flush()
+				return nil
+			}
+			return err
+		}
+		nt := nal.UnitType
+		isVCL := nt == h264reader.NalUnitTypeCodedSliceNonIdr || nt == h264reader.NalUnitTypeCodedSliceIdr
+		if hasVCL && (nt == h264reader.NalUnitTypeAUD || nt == h264reader.NalUnitTypeSPS || isVCL) {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		au.Write([]byte{0, 0, 0, 1})
+		au.Write(nal.Data)
+		if isVCL {
+			if !hasVCL {
+				frameTS = time.Now()
+			}
+			hasVCL = true
+		}
+	}
+}
+
+func videoConfigEqual(a, b ShareConfig) bool {
+	return strings.EqualFold(strings.TrimSpace(a.Res), strings.TrimSpace(b.Res)) &&
+		a.FPS == b.FPS &&
+		a.Mbps == b.Mbps &&
+		strings.EqualFold(strings.TrimSpace(a.Codec), strings.TrimSpace(b.Codec)) &&
+		strings.EqualFold(strings.TrimSpace(a.TargetType), strings.TrimSpace(b.TargetType)) &&
+		a.Monitor == b.Monitor &&
+		strings.TrimSpace(a.HMonitor) == strings.TrimSpace(b.HMonitor) &&
+		strings.TrimSpace(a.HWND) == strings.TrimSpace(b.HWND) &&
+		strings.EqualFold(strings.TrimSpace(a.Capture), strings.TrimSpace(b.Capture))
+}
+
+func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
+	if cfg.Server == "" {
+		cfg.Server = "https://share.example.com"
+	}
+	if cfg.FPS <= 0 {
+		cfg.FPS = 60
+	}
+	if cfg.Mbps <= 0 {
+		cfg.Mbps = 8
+	}
+	state.mu.Lock()
+	state.status = "正在获取房间凭据..."
+	state.roomName = cfg.Room
+	state.node = cfg.Node
+	state.lim = ""
+	state.mu.Unlock()
+
+	tr, err := fetchToken(cfg)
+	if err != nil {
+		return fmt.Errorf("获取 token 失败: %w", err)
+	}
+	clampMbps := func(m int) int {
+		if m <= 0 {
+			m = 8
+		}
+		if tr.MaxBitrate > 0 && m*1_000_000 > tr.MaxBitrate {
+			m = tr.MaxBitrate / 1_000_000
+		}
+		if m < 4 {
+			m = 4
+		}
+		return m
+	}
+	cfg.Mbps = clampMbps(cfg.Mbps)
+	cfg.Node = tr.Node
+	cfg.Room = tr.Room
+
+	ffmpegPath := findFFmpeg(cfg.FFmpeg)
+
+	state.mu.Lock()
+	state.status = fmt.Sprintf("正在连接 %s 节点 (%s)...", tr.NodeShort, tr.Room)
+	state.roomURL = fmt.Sprintf("%s/?room=%s&node=%s", strings.TrimRight(cfg.Server, "/"), tr.Room, tr.Node)
+	state.node = tr.Node
+	state.roomName = tr.Room
+	state.mu.Unlock()
+
+	stopTimer := enableHighResTimer()
+	defer stopTimer()
+	stopPrio := boostProcessPriority()
+	defer stopPrio()
+
+	pacerFactory := &audioBypassPacerFactory{
+		videoFactory: pacer.NewPacerFactory(
+			pacer.LeakyBucketPacer,
+			pacer.WithSendInterval(2*time.Millisecond),
+			pacer.WithBitrate(calcVideoPacerBitrate(cfg.Mbps)),
+			pacer.WithMaxLatency(60*time.Millisecond),
+		),
+		audioFactory: pacer.NewPacerFactory(pacer.PassThroughPacer),
+	}
+	congMon := &rtcpCongestionMonitor{}
+	rxMon := &viewerCongestionMonitor{}
+	var localIdentity atomic.Value
+	roomCb := &lksdk.RoomCallback{
+		ParticipantCallback: lksdk.ParticipantCallback{
+			OnDataPacket: func(data lksdk.DataPacket, params lksdk.DataReceiveParams) {
+				udp, ok := data.(*lksdk.UserDataPacket)
+				if !ok || len(udp.Payload) == 0 {
+					return
+				}
+				if udp.Topic != "" && udp.Topic != "p2p-sig" {
+					return
+				}
+				var msg viewerCongestionReport
+				if err := json.Unmarshal(udp.Payload, &msg); err != nil || msg.Type != "rx-cong" {
+					return
+				}
+				myID, _ := localIdentity.Load().(string)
+				if msg.Target != "" && myID != "" && msg.Target != myID {
+					return
+				}
+				if params.SenderIdentity != "" && myID != "" && params.SenderIdentity == myID {
+					return
+				}
+				rxMon.record(msg)
+			},
+		},
+	}
+	room, err := lksdk.ConnectToRoomWithToken(
+		tr.WsURL,
+		tr.Token,
+		roomCb,
+		lksdk.WithAutoSubscribe(false),
+		lksdk.WithRetransmitBufferSize(8192),
+		lksdk.WithPacer(pacerFactory),
+		lksdk.WithIncludeDefaultInterceptors(true),
+		lksdk.WithInterceptors([]interceptor.Factory{&rtcpCongestionFactory{mon: congMon}}),
+	)
+	if err != nil {
+		return fmt.Errorf("连接 LiveKit 失败: %w", err)
+	}
+	defer room.Disconnect()
+	if room.LocalParticipant != nil {
+		localIdentity.Store(room.LocalParticipant.Identity())
+	}
+
+	updateCh := make(chan ShareConfig, 1)
+	state.mu.Lock()
+	state.updateCh = updateCh
+	state.activeCfg = cfg
+	state.mu.Unlock()
+	defer func() {
+		state.mu.Lock()
+		if state.updateCh == updateCh {
+			state.updateCh = nil
+		}
+		state.mu.Unlock()
+	}()
+
+	var (
+		track          *lksdk.LocalTrack
+		pub            *lksdk.LocalTrackPublication
+		publishedCodec string
+		pll            *rtpPllClock
+		ffCancel       context.CancelFunc
+		ffCmd          *exec.Cmd
+		ffDone         chan error
+		curWidth       int
+		curHeight      int
+		curCodec       string
+		curEncLabel    string
+		curEncDiag     string
+		frames         int64
+		nbytes         int64
+		stopAudio      func()
+		audioHWND      uint64
+	)
+
+	stopVideo := func() {
+		if ffCancel != nil {
+			ffCancel()
+			ffCancel = nil
+		}
+		if ffCmd != nil && ffCmd.Process != nil {
+			_ = ffCmd.Process.Kill()
+		}
+		if ffDone != nil {
+			<-ffDone
+			ffDone = nil
+		}
+		ffCmd = nil
+	}
+	defer func() {
+		stopVideo()
+		if stopAudio != nil {
+			stopAudio()
+			stopAudio = nil
+		}
+		if pub != nil {
+			_ = room.LocalParticipant.UnpublishTrack(pub.SID())
+			pub = nil
+		}
+	}()
+
+	syncAudio := func(want bool, hwnd uint64) {
+		if want && stopAudio != nil && audioHWND != hwnd {
+			stopAudio()
+			stopAudio = nil
+			audioHWND = 0
+		}
+		if want && stopAudio == nil {
+			sa, audioErr := startDesktopAudio(ctx, room, ffmpegPath, hwnd)
+			if audioErr != nil {
+				log.Printf("[audio] failed to start desktop audio capture: %v", audioErr)
+				state.mu.Lock()
+				state.audio = false
+				state.mu.Unlock()
+			} else if sa != nil {
+				stopAudio = sa
+				audioHWND = hwnd
+				state.mu.Lock()
+				state.audio = true
+				state.mu.Unlock()
+			}
+		} else if !want && stopAudio != nil {
+			stopAudio()
+			stopAudio = nil
+			audioHWND = 0
+			state.mu.Lock()
+			state.audio = false
+			state.mu.Unlock()
+			log.Printf("[audio] desktop audio stopped via live update")
+		}
+	}
+
+	startVideo := func(vcfg ShareConfig, gopMs int, limNote string) error {
+		stopVideo()
+
+		ffArgs, width, height, codec, encLabel, encDiag, targetLabel := buildFFmpegArgs(vcfg, ffmpegPath, gopMs)
+		targetType := strings.ToLower(strings.TrimSpace(vcfg.TargetType))
+		if targetType == "" {
+			if parseUint64Str(vcfg.HWND) > 0 {
+				targetType = "window"
+			} else {
+				targetType = "monitor"
+			}
+		}
+
+		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(vcfg.Mbps))
+
+		if track == nil || publishedCodec != codec {
+			if pub != nil {
+				_ = room.LocalParticipant.UnpublishTrack(pub.SID())
+				pub = nil
+				track = nil
+				publishedCodec = ""
+			}
+			mime := webrtc.MimeTypeAV1
+			switch codec {
+			case "h265":
+				mime = webrtc.MimeTypeH265
+			case "h264":
+				mime = webrtc.MimeTypeH264
+			}
+			t, err := lksdk.NewLocalTrack(webrtc.RTPCodecCapability{
+				MimeType:  mime,
+				ClockRate: 90000,
+			})
+			if err != nil {
+				return fmt.Errorf("创建视频轨失败: %w", err)
+			}
+			p, err := room.LocalParticipant.PublishTrack(t, &lksdk.TrackPublicationOptions{
+				Name:        "screen_video",
+				Source:      livekit.TrackSource_SCREEN_SHARE,
+				VideoWidth:  width,
+				VideoHeight: height,
+			})
+			if err != nil {
+				return fmt.Errorf("发布屏幕轨失败: %w", err)
+			}
+			track = t
+			pub = p
+			publishedCodec = codec
+			pll = newRTPPllClock(vcfg.FPS)
+		} else {
+			pll.setFPS(vcfg.FPS)
+		}
+
+		ffCtx, cancel := context.WithCancel(ctx)
+		cmd := exec.CommandContext(ffCtx, ffmpegPath, ffArgs...)
+		configureHighPriorityHiddenCmd(cmd)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			cancel()
+			return err
+		}
+		stderr, _ := cmd.StderrPipe()
+		if err := cmd.Start(); err != nil {
+			cancel()
+			return fmt.Errorf("启动 FFmpeg (%s) 失败: %w", ffmpegPath, err)
+		}
+
+		go func() {
+			sc := bufio.NewScanner(stderr)
+			for sc.Scan() {
+				log.Printf("[ffmpeg] %s", sc.Text())
+			}
+		}()
+
+		doneCh := make(chan error, 1)
+		localTrack := track
+		localPLL := pll
+		localCodec := codec
+		go func() {
+			var sErr error
+			switch localCodec {
+			case "av1":
+				sErr = streamAV1(ffCtx, stdout, localTrack, localPLL, &frames, &nbytes)
+			case "h265":
+				sErr = streamH265(ffCtx, stdout, localTrack, localPLL, &frames, &nbytes)
+			default:
+				sErr = streamH264(ffCtx, stdout, localTrack, localPLL, &frames, &nbytes)
+			}
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+			doneCh <- sErr
+		}()
+
+		ffCancel = cancel
+		ffCmd = cmd
+		ffDone = doneCh
+		curWidth = width
+		curHeight = height
+		curCodec = codec
+		curEncLabel = encLabel
+		curEncDiag = encDiag
+
+		resStr := fmt.Sprintf("%dx%d@%dfps", width, height, vcfg.FPS)
+		state.mu.Lock()
+		state.codec = strings.ToUpper(codec)
+		state.encoder = encLabel
+		state.res = resStr
+		state.mbps = vcfg.Mbps
+		state.lim = limNote
+		state.targetType = targetType
+		state.targetLabel = targetLabel
+		state.activeCfg = vcfg
+		state.status = fmt.Sprintf("原生推流中 · %s · %s · %s", tr.NodeShort, resStr, encLabel)
+		tray := state.tray
+		state.mu.Unlock()
+		if tray != nil {
+			tray.updateTooltip(fmt.Sprintf("TachanShare 推流中 (%s · %s)", tr.Room, tr.NodeShort))
+		}
+		return nil
+	}
+
+	curCfg := cfg
+	userTargetMbps := curCfg.Mbps
+	effectiveMbps := curCfg.Mbps
+	gopMs := 2000
+	limText := ""
+	congStreak := 0
+	quietStreak := 0
+	cleanStreak := 0
+	cooldownUntil := time.Now().Add(6 * time.Second)
+
+	if err := startVideo(curCfg, gopMs, ""); err != nil {
+		return err
+	}
+	syncAudio(curCfg.Audio, parseUint64Str(curCfg.HWND))
+
+	tk := time.NewTicker(2 * time.Second)
+	defer tk.Stop()
+	var prevFrames, prevBytes int64
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case err := <-ffDone:
+			ffDone = nil
+			ffCmd = nil
+			if ffCancel != nil {
+				ffCancel()
+				ffCancel = nil
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+
+		case newCfg := <-updateCh:
+			merged := curCfg
+			if strings.TrimSpace(newCfg.Res) != "" {
+				merged.Res = newCfg.Res
+			}
+			if newCfg.FPS > 0 {
+				merged.FPS = newCfg.FPS
+			}
+			if newCfg.Mbps > 0 {
+				merged.Mbps = clampMbps(newCfg.Mbps)
+			}
+			if strings.TrimSpace(newCfg.Codec) != "" {
+				merged.Codec = newCfg.Codec
+			}
+			if strings.TrimSpace(newCfg.TargetType) != "" {
+				merged.TargetType = newCfg.TargetType
+				merged.Monitor = newCfg.Monitor
+				merged.HMonitor = newCfg.HMonitor
+				merged.HWND = newCfg.HWND
+			}
+			if strings.TrimSpace(newCfg.Capture) != "" {
+				merged.Capture = newCfg.Capture
+			}
+			merged.Audio = newCfg.Audio
+
+			syncAudio(merged.Audio, parseUint64Str(merged.HWND))
+
+			userChangedVideo := !videoConfigEqual(curCfg, merged) || merged.Mbps != userTargetMbps
+			curCfg = merged
+			if userChangedVideo {
+				userTargetMbps = merged.Mbps
+				effectiveMbps = merged.Mbps
+				gopMs = 2000
+				limText = ""
+				congStreak = 0
+				quietStreak = 0
+				cleanStreak = 0
+				cooldownUntil = time.Now().Add(6 * time.Second)
+				congMon.snapshotAndReset()
+				rxMon.snapshotAndReset()
+				log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
+					curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
+				if err := startVideo(curCfg, gopMs, ""); err != nil {
+					return err
+				}
+			} else {
+				state.mu.Lock()
+				state.activeCfg = curCfg
+				state.mu.Unlock()
+			}
+
+		case <-tk.C:
+			curF := atomic.LoadInt64(&frames)
+			curB := atomic.LoadInt64(&nbytes)
+			df := (curF - prevFrames) / 2
+			deltaBytes := curB - prevBytes
+			if deltaBytes < 0 {
+				deltaBytes = 0
+			}
+			db := deltaBytes * 8 / 2 / 1000
+			prevFrames, prevBytes = curF, curB
+			atomic.StoreInt64(&state.fps, df)
+			atomic.StoreInt64(&state.kbps, db)
+
+			nackPkts, pliCount, maxFracLost := congMon.snapshotAndReset()
+			rxReports, rxMaxLoss, rxFreezes, rxMaxNack := rxMon.snapshotAndReset()
+			sentPkts := deltaBytes / 1150
+			if sentPkts < 1 {
+				sentPkts = 1
+			}
+			lossPct := float64(maxFracLost) * 100.0 / 255.0
+			nackPct := float64(nackPkts) * 100.0 / float64(sentPkts)
+
+			now := time.Now()
+			if now.After(cooldownUntil) {
+				upSevere := (lossPct >= 3.0 && sentPkts >= 60) ||
+					(nackPkts >= 45 && nackPct >= 4.0) ||
+					(pliCount >= 3 && nackPkts >= 25 && nackPct >= 2.0)
+				downSevere := rxMaxLoss >= 3.0 ||
+					rxFreezes >= 2 ||
+					(rxFreezes >= 1 && (rxMaxLoss >= 1.0 || rxMaxNack >= 12)) ||
+					pliCount >= 3
+				severe := upSevere || downSevere
+
+				if severe && (effectiveMbps > 4 || gopMs > 500) {
+					congStreak++
+					quietStreak = 0
+					cleanStreak = 0
+					if congStreak >= 2 {
+						factor := 0.72
+						if rxMaxLoss >= 10.0 || lossPct >= 10.0 {
+							factor = 0.60
+						}
+						nextMbps := effectiveMbps
+						if effectiveMbps > 4 {
+							nextMbps = int(math.Round(float64(effectiveMbps) * factor))
+							if nextMbps >= effectiveMbps {
+								if effectiveMbps > 8 {
+									nextMbps = effectiveMbps - 2
+								} else {
+									nextMbps = effectiveMbps - 1
+								}
+							}
+							if nextMbps < 4 {
+								nextMbps = 4
+							}
+						}
+						nextGopMs := gopMs
+						if rxFreezes >= 2 || rxMaxLoss >= 6.0 || lossPct >= 6.0 || pliCount >= 4 || gopMs <= 1000 {
+							nextGopMs = 500
+						} else {
+							nextGopMs = 1000
+						}
+
+						if nextMbps != effectiveMbps || nextGopMs != gopMs {
+							log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> step-down %dM->%dM gop=%dms->%dms",
+								lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
+								effectiveMbps, nextMbps, gopMs, nextGopMs)
+							effectiveMbps = nextMbps
+							gopMs = nextGopMs
+							if effectiveMbps < userTargetMbps {
+								limText = fmt.Sprintf("拥塞保护→%dM", effectiveMbps)
+							} else {
+								limText = "抗丢包模式"
+							}
+							congStreak = 0
+							quietStreak = 0
+							cleanStreak = 0
+							cooldownUntil = now.Add(8 * time.Second)
+							adjCfg := curCfg
+							adjCfg.Mbps = effectiveMbps
+							if err := startVideo(adjCfg, gopMs, limText); err != nil {
+								return err
+							}
+						}
+					}
+				} else if lossPct < 0.8 && nackPct < 0.8 && pliCount == 0 && rxReports == 0 {
+					quietStreak++
+					if quietStreak >= 2 {
+						congStreak = 0
+					}
+					if effectiveMbps < userTargetMbps || gopMs < 2000 {
+						cleanStreak++
+						if cleanStreak >= 15 {
+							nextMbps := effectiveMbps
+							if effectiveMbps < userTargetMbps {
+								nextMbps = int(math.Round(float64(effectiveMbps) * 1.2))
+								if nextMbps <= effectiveMbps {
+									if effectiveMbps >= 8 {
+										nextMbps = effectiveMbps + 2
+									} else {
+										nextMbps = effectiveMbps + 1
+									}
+								}
+								if nextMbps > userTargetMbps {
+									nextMbps = userTargetMbps
+								}
+							}
+							nextGopMs := gopMs
+							if nextMbps >= userTargetMbps {
+								nextGopMs = 2000
+							} else if gopMs < 1000 {
+								nextGopMs = 1000
+							}
+							log.Printf("[congestion] link clean 30s -> probing up %dM->%dM gop=%dms->%dms (target=%dM)",
+								effectiveMbps, nextMbps, gopMs, nextGopMs, userTargetMbps)
+							effectiveMbps = nextMbps
+							gopMs = nextGopMs
+							if effectiveMbps >= userTargetMbps && gopMs >= 2000 {
+								limText = ""
+							} else {
+								limText = fmt.Sprintf("拥塞恢复→%dM", effectiveMbps)
+							}
+							cleanStreak = 0
+							cooldownUntil = now.Add(10 * time.Second)
+							adjCfg := curCfg
+							adjCfg.Mbps = effectiveMbps
+							if err := startVideo(adjCfg, gopMs, limText); err != nil {
+								return err
+							}
+						}
+					}
+				} else {
+					quietStreak++
+					if quietStreak >= 2 {
+						congStreak = 0
+					}
+				}
+			}
+
+			state.mu.Lock()
+			state.lim = limText
+			tray := state.tray
+			state.mu.Unlock()
+
+			diag, _ := json.Marshal(map[string]any{
+				"t":       "enc-diag",
+				"capFps":  df,
+				"encType": curEncDiag,
+				"lim":     limText,
+			})
+			_ = room.LocalParticipant.PublishDataPacket(
+				lksdk.UserData(diag),
+				lksdk.WithDataPublishReliable(false),
+				lksdk.WithDataPublishTopic("p2p-sig"),
+			)
+			if tray != nil {
+				tray.updateTooltip(fmt.Sprintf("TachanShare · %dfps · %.1fMbps (右键退出)", df, float64(db)/1000.0))
+			}
+			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 {
+				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%dM gop=%dms) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
+					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0, effectiveMbps, gopMs,
+					nackPkts, nackPct, lossPct, pliCount, rxReports, rxMaxLoss, rxFreezes, curEncLabel)
+			} else {
+				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps | %s",
+					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0, curEncLabel)
+			}
+		}
+	}
+}
+
+func parseProtocolURI(raw string) (string, ShareConfig, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", ShareConfig{}, err
+	}
+	action := strings.ToLower(u.Host)
+	if action == "" {
+		action = strings.ToLower(strings.Trim(u.Path, "/"))
+	}
+	q := u.Query()
+	parseInt := func(k string, def int) int {
+		if v, err := strconv.Atoi(q.Get(k)); err == nil {
+			return v
+		}
+		return def
+	}
+	cfg := ShareConfig{
+		Server:     q.Get("server"),
+		Name:       q.Get("name"),
+		Room:       q.Get("room"),
+		Password:   q.Get("pw"),
+		Node:       q.Get("node"),
+		TargetType: q.Get("targetType"),
+		Monitor:    parseInt("monitor", 0),
+		HMonitor:   q.Get("hmonitor"),
+		HWND:       q.Get("hwnd"),
+		Res:        q.Get("res"),
+		FPS:        parseInt("fps", 60),
+		Mbps:       parseInt("mbps", 8),
+		Codec:      q.Get("codec"),
+		Capture:    q.Get("capture"),
+		Audio:      q.Get("audio") == "1" || strings.EqualFold(q.Get("audio"), "true"),
+		AutoExit:   q.Get("autoExit") != "0",
+	}
+	if cfg.Server == "" {
+		cfg.Server = "https://share.example.com"
+	}
+	if cfg.Name == "" {
+		cfg.Name = "Host"
+	}
+	if cfg.Node == "" {
+		cfg.Node = "kr"
+	}
+	if cfg.Res == "" {
+		cfg.Res = "1080p"
+	}
+	if cfg.Codec == "" {
+		cfg.Codec = "av1"
+	}
+	return action, cfg, nil
+}
+
+func forwardToRunning(port int, path string, payload any) bool {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	var body io.Reader
+	if payload != nil {
+		b, _ := json.Marshal(payload)
+		body = bytes.NewReader(b)
+	}
+	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d%s", port, path), "application/json", body)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+func writeCORS(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		origin = "*"
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Allow-Private-Network", "true")
+}
+
+const uiHTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>TachanShare 原生 60fps 推流器</title>
+<style>
+body{margin:0;padding:20px;background:#0b0e14;color:#e6edf7;font-family:-apple-system,Segoe UI,Microsoft YaHei,sans-serif;display:flex;justify-content:center}
+.card{width:440px;background:#131823;border:1px solid #273145;border-radius:14px;padding:22px}
+h1{margin:0 0 6px;font-size:18px}
+p.sub{margin:0 0 14px;font-size:12px;color:#8b98b1;line-height:1.55}
+.pill{padding:8px 10px;border-radius:10px;background:rgba(63,185,80,.12);border:1px solid rgba(63,185,80,.35);color:#7ee787;font-size:12px;margin-bottom:14px;line-height:1.5}
+.row{margin-bottom:10px}
+label{display:block;font-size:12px;color:#8b98b1;margin-bottom:4px}
+input,select{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #273145;background:#0b0e14;color:#e6edf7;font-size:13px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btns{display:flex;gap:8px;margin-top:12px}
+button{flex:1;padding:10px;border-radius:10px;border:1px solid #273145;background:#1a2130;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+button.primary{background:#4c8dff;border-color:#4c8dff}
+button.danger{background:rgba(229,83,75,.2);border-color:rgba(229,83,75,.5);color:#ff8e87}
+button.ghost{font-size:12px;padding:7px 10px;font-weight:500;color:#b8c7e0}
+button:disabled{opacity:.5;cursor:not-allowed}
+.status{margin-top:14px;padding:10px 12px;border-radius:10px;background:#0b0e14;border:1px solid #273145;font-size:12px;line-height:1.6}
+.ok{color:#56d364}
+.muted{color:#8b98b1}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>TachanShare · 原生 60fps 推流器</h1>
+  <p class="sub">无黑框窗口 · GPU 零拷贝硬编 · 观众继续在网页端观看。</p>
+  <div class="pill" id="regInfo">✓ 已自动注册网页一键拉起（tachanshare://），现在可直接去你的共享网页点「⚡ 极速共享」。</div>
+  <div class="row"><label>服务器地址</label><input id="server" value="https://share.example.com" placeholder="https://share.example.com"/></div>
+  <div class="grid2">
+    <div class="row"><label>昵称</label><input id="name" value="Host" placeholder="输入昵称"/></div>
+    <div class="row"><label>房间名</label><input id="room" value="TeamA"/></div>
+  </div>
+  <div class="grid2">
+    <div class="row"><label>房间口令</label><input id="pw" type="password" value="" placeholder="输入房间访问密码"/></div>
+    <div class="row"><label>SFU 节点</label>
+      <select id="node"><option value="kr">节点 A (kr)</option><option value="us">节点 B (us)</option><option value="uk" selected>节点 C (uk)</option></select>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="row"><label>屏幕编号 (0=主屏)</label><input id="monitor" type="number" value="0" min="0" max="4"/></div>
+    <div class="row"><label>分辨率</label>
+      <select id="res"><option value="1080p" selected>1080p 60fps</option><option value="1440p">2K 原始 60fps (DXGI)</option><option value="720p">720p 60fps</option></select>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="row"><label>编码</label>
+      <select id="codec"><option value="av1" selected>AV1 (NVENC 硬编省码率)</option><option value="h265">H.265 (NVENC)</option><option value="h264">H.264 (NVENC)</option></select>
+    </div>
+    <div class="row"><label>码率上限 (Mbps)</label><input id="mbps" type="number" value="12" min="4" max="60"/></div>
+  </div>
+  <div class="btns">
+    <button class="primary" id="btnStart" onclick="startShare()">开始原生共享</button>
+    <button class="danger" id="btnStop" onclick="stopShare()" disabled>停止共享</button>
+  </div>
+  <div class="btns">
+    <button class="ghost" onclick="unregisterProto()">移除协议注册</button>
+    <button class="ghost" onclick="exitApp()">彻底退出程序</button>
+  </div>
+  <div class="status" id="st">就绪</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+["server","name","room","pw","node","monitor","res","codec","mbps"].forEach(k=>{
+  const v=localStorage.getItem("ts_"+k); if(v!==null) $(k).value=v;
+});
+async function startShare(){
+  const cfg={server:$("server").value.trim(),name:$("name").value.trim(),room:$("room").value.trim(),password:$("pw").value,node:$("node").value,monitor:+$("monitor").value,res:$("res").value,fps:60,mbps:+$("mbps").value,codec:$("codec").value,capture:"auto",autoExit:false};
+  Object.entries({server:cfg.server,name:cfg.name,room:cfg.room,pw:cfg.password,node:cfg.node,monitor:cfg.monitor,res:cfg.res,codec:cfg.codec,mbps:cfg.mbps}).forEach(([k,v])=>localStorage.setItem("ts_"+k,v));
+  const r=await fetch("/api/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(cfg)});
+  const d=await r.json(); if(!r.ok) $("st").textContent="错误: "+(d.error||r.status);
+  poll();
+}
+async function stopShare(){ await fetch("/api/stop",{method:"POST"}); poll(); }
+async function unregisterProto(){
+  await fetch("/api/unregister",{method:"POST"});
+  $("regInfo").textContent="已移除 tachanshare:// 注册表项（再次双击本程序会重新注册）。";
+}
+async function exitApp(){
+  await fetch("/api/exit",{method:"POST"}).catch(()=>{});
+  $("st").textContent="程序已彻底退出，可以关闭此标签页。";
+}
+async function poll(){
+  try{
+    const d=await (await fetch("/api/status")).json();
+    $("btnStart").disabled=d.running; $("btnStop").disabled=!d.running;
+    if(d.running){
+      $("st").innerHTML='<span class="ok">● '+d.status+'</span><br/>实时输出: <b>'+d.fps+' fps</b> · '+(d.kbps/1000).toFixed(2)+' Mbps · '+d.codec+'<br/><span class="muted">观众链接: '+d.roomUrl+'</span>';
+    }else{
+      $("st").textContent=d.status||"就绪";
+    }
+  }catch{
+    $("st").textContent="程序已退出。";
+  }
+}
+setInterval(poll,1500); poll();
+</script>
+</body></html>`
+
+func openBrowser(u string) {
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+		configureHiddenCmd(cmd)
+		_ = cmd.Start()
+	}
+}
+
+func main() {
+	enableDPIAwareness()
+	setupLogging()
+
+	server := flag.String("server", "https://share.example.com", "share web origin")
+	name := flag.String("name", "Host", "display name")
+	room := flag.String("room", "", "room name (CLI mode)")
+	pw := flag.String("pw", "", "room password")
+	node := flag.String("node", "kr", "node: kr | us | uk")
+	monitor := flag.Int("monitor", 0, "monitor index")
+	hwndFlag := flag.String("hwnd", "", "target window HWND (decimal)")
+	res := flag.String("res", "1080p", "resolution: 1080p | 1440p | 720p")
+	fps := flag.Int("fps", 60, "target fps")
+	mbps := flag.Int("mbps", 8, "bitrate Mbps")
+	codec := flag.String("codec", "av1", "codec: av1 | h265 | h264")
+	capture := flag.String("capture", "auto", "capture: auto | ddagrab | gfxcapture")
+	audioFlag := flag.Bool("audio", false, "capture Windows desktop audio (WASAPI loopback)")
+	ffmpeg := flag.String("ffmpeg", "", "path to ffmpeg.exe")
+	duration := flag.Int("duration", 0, "auto-stop after N seconds")
+	uiPort := flag.Int("ui-port", 17885, "local API/UI port")
+	registerOnly := flag.Bool("register-only", false, "register tachanshare:// protocol and exit")
+	unregisterOnly := flag.Bool("unregister", false, "remove tachanshare:// protocol and exit")
+	flag.Parse()
+
+	if *unregisterOnly {
+		_ = unregisterProtocol()
+		return
+	}
+	if *registerOnly {
+		if _, err := registerProtocol(); err != nil {
+			log.Fatalf("register failed: %v", err)
+		}
+		return
+	}
+
+	var protoAction string
+	var protoCfg ShareConfig
+	if flag.NArg() > 0 && strings.HasPrefix(strings.ToLower(flag.Arg(0)), "tachanshare:") {
+		act, cfg, err := parseProtocolURI(flag.Arg(0))
+		if err != nil {
+			log.Fatalf("invalid protocol uri: %v", err)
+		}
+		protoAction = act
+		protoCfg = cfg
+	}
+
+	if exe, err := registerProtocol(); err == nil {
+		log.Printf("protocol tachanshare:// registered -> %s", exe)
+	}
+
+	if protoAction == "stop" {
+		_ = forwardToRunning(*uiPort, "/api/exit", nil)
+		return
+	}
+
+	if *room != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if *duration > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(*duration)*time.Second)
+			defer cancel()
+		}
+		state := &SessionState{status: "CLI 模式"}
+		targetType := "monitor"
+		if strings.TrimSpace(*hwndFlag) != "" {
+			targetType = "window"
+		}
+		cfg := ShareConfig{
+			Server: *server, Name: *name, Room: *room, Password: *pw, Node: *node,
+			TargetType: targetType, Monitor: *monitor, HWND: *hwndFlag,
+			Res: *res, FPS: *fps, Mbps: *mbps, Codec: *codec, Capture: *capture,
+			Audio: *audioFlag, FFmpeg: *ffmpeg,
+		}
+		if err := runShare(ctx, cfg, state); err != nil {
+			log.Fatalf("share failed: %v", err)
+		}
+		return
+	}
+
+	if protoAction == "start" {
+		if forwardToRunning(*uiPort, "/api/start", protoCfg) {
+			return
+		}
+	} else if protoAction == "picker" {
+		if forwardToRunning(*uiPort, "/api/ping", nil) {
+			return
+		}
+	} else {
+		if forwardToRunning(*uiPort, "/api/ping", nil) {
+			openBrowser(fmt.Sprintf("http://127.0.0.1:%d", *uiPort))
+			return
+		}
+	}
+
+	addr := fmt.Sprintf("127.0.0.1:%d", *uiPort)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("listen %s failed: %v", addr, err)
+	}
+
+	state := &SessionState{
+		status:        "就绪",
+		autoExit:      protoAction == "picker" && protoCfg.AutoExit,
+		lastHeartbeat: time.Now().Unix(),
+	}
+
+	var whipMgr *whipManager
+	stopCurrent := func() {
+		if whipMgr != nil {
+			whipMgr.stopAll()
+		}
+		state.mu.Lock()
+		cancel := state.cancel
+		done := state.done
+		state.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if done != nil {
+			<-done
+		}
+	}
+	whipMgr = newWhipManager(state, func() {
+		state.mu.Lock()
+		cancel := state.cancel
+		done := state.done
+		state.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if done != nil {
+			<-done
+		}
+	})
+
+	var srv *http.Server
+	var exitOnce sync.Once
+	shutdownApp := func() {
+		exitOnce.Do(func() {
+			stopCurrent()
+			if state.tray != nil {
+				state.tray.remove()
+			}
+			if srv != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				_ = srv.Shutdown(ctx)
+				cancel()
+			}
+			os.Exit(0)
+		})
+	}
+	state.shutdownFn = shutdownApp
+
+	startSession := func(cfg ShareConfig) error {
+		// Increment generation BEFORE cancelling the prior session so the exiting goroutine
+		// knows it was superseded and never triggers autoExit / shutdownApp().
+		state.mu.Lock()
+		state.gen++
+		myGen := state.gen
+		prevCancel := state.cancel
+		prevDone := state.done
+		state.cancel = nil
+		state.done = nil
+		state.mu.Unlock()
+
+		if whipMgr != nil {
+			whipMgr.stopAll()
+		}
+		if prevCancel != nil {
+			prevCancel()
+		}
+		if prevDone != nil {
+			<-prevDone
+		}
+
+		state.mu.Lock()
+		if state.gen != myGen {
+			state.mu.Unlock()
+			return nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		state.running = true
+		state.autoExit = cfg.AutoExit
+		state.cancel = cancel
+		state.done = done
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		state.mu.Unlock()
+
+		go func() {
+			defer close(done)
+			err := runShare(ctx, cfg, state)
+			state.mu.Lock()
+			if state.gen != myGen {
+				state.mu.Unlock()
+				return
+			}
+			state.running = false
+			state.cancel = nil
+			shouldExit := state.autoExit
+			if err != nil && ctx.Err() == nil {
+				state.status = "已停止: " + err.Error()
+				log.Printf("runShare error: %v", err)
+			} else {
+				state.status = "已停止"
+			}
+			state.mu.Unlock()
+			if shouldExit {
+				go shutdownApp()
+			}
+		}()
+		return nil
+	}
+
+	state.tray = startTray(
+		"TachanShare 原生 60fps 推流器 (右键退出)",
+		func() { openBrowser("http://" + addr) },
+		shutdownApp,
+	)
+
+	go func() {
+		tk := time.NewTicker(5 * time.Second)
+		defer tk.Stop()
+		for range tk.C {
+			state.mu.Lock()
+			ae := state.autoExit
+			running := state.running
+			state.mu.Unlock()
+			if ae {
+				last := atomic.LoadInt64(&state.lastHeartbeat)
+				limit := int64(45)
+				if running {
+					limit = 35
+				}
+				if time.Now().Unix()-last > limit {
+					log.Printf("heartbeat expired (>%ds, running=%v), auto-exiting cleanly", limit, running)
+					shutdownApp()
+				}
+			}
+		}
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(uiHTML))
+	})
+	mux.HandleFunc("/api/sources", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(listCaptureSources())
+	})
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(state.snapshot())
+	})
+	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/start", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var cfg ShareConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			http.Error(w, `{"error":"invalid json"}`, 400)
+			return
+		}
+		_ = startSession(cfg)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/update", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		var cfg ShareConfig
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			http.Error(w, `{"ok":false,"error":"invalid json"}`, 400)
+			return
+		}
+		state.mu.Lock()
+		running := state.running
+		uch := state.updateCh
+		curRoom := state.roomName
+		curNode := state.node
+		state.mu.Unlock()
+
+		if !running {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"not running"}`))
+			return
+		}
+		sameRoom := cfg.Room == "" || strings.EqualFold(strings.TrimSpace(cfg.Room), strings.TrimSpace(curRoom))
+		sameNode := cfg.Node == "" || strings.EqualFold(strings.TrimSpace(cfg.Node), strings.TrimSpace(curNode))
+		if uch != nil && sameRoom && sameNode {
+			// Replace any queued stale update with the latest requested settings.
+			select {
+			case <-uch:
+			default:
+			}
+			select {
+			case uch <- cfg:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"ok":true,"mode":"live-update"}`))
+				return
+			default:
+			}
+		}
+		_ = startSession(cfg)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"mode":"restart"}`))
+	})
+	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		state.mu.Lock()
+		state.autoExit = false
+		state.mu.Unlock()
+		stopCurrent()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/exit", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			shutdownApp()
+		}()
+	})
+	mux.HandleFunc("/whip", whipMgr.handleHTTP)
+	mux.HandleFunc("/whip/", whipMgr.handleHTTP)
+	mux.HandleFunc("/api/unregister", func(w http.ResponseWriter, r *http.Request) {
+		writeCORS(w, r)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = unregisterProtocol()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	srv = &http.Server{Handler: mux}
+
+	if protoAction == "start" {
+		_ = startSession(protoCfg)
+	} else if protoAction == "picker" {
+		// Silent wake for web UI Screen/Window picker; do not open control panel tab.
+	} else {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			openBrowser("http://" + addr)
+		}()
+	}
+
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("http serve error: %v", err)
+	}
+}

@@ -1,0 +1,43 @@
+{
+  "room_password": "CHANGE_ME_STRONG_PASSWORD",
+  "default_node": "kr",
+  "nodes": {
+    "kr": {
+      "label": "首尔 30M",
+      "short_label": "首尔 30M",
+      "ws_url": "wss://share.example.com",
+      "http_url": "http://127.0.0.1:7880",
+      "api_key": "API_KEY_PRIMARY_REPLACE_ME",
+      "api_secret": "API_SECRET_PRIMARY_REPLACE_ME",
+      "max_bitrate": 20000000,
+      "note": ""
+    },
+    "us": {
+      "label": "洛杉矶 200M",
+      "short_label": "洛杉矶 200M",
+      "ws_url": "wss://share-us.example.com",
+      "api_key": "API_KEY_US_REPLACE_ME",
+      "api_secret": "API_SECRET_US_REPLACE_ME",
+      "max_bitrate": 60000000,
+      "note": ""
+    },
+    "us30": {
+      "label": "洛杉矶 30M",
+      "short_label": "洛杉矶 30M",
+      "ws_url": "wss://share-us-30m.example.com",
+      "api_key": "API_KEY_US30_REPLACE_ME",
+      "api_secret": "API_SECRET_US30_REPLACE_ME",
+      "max_bitrate": 12000000,
+      "note": ""
+    },
+    "uk": {
+      "label": "伦敦 500M",
+      "short_label": "伦敦 500M",
+      "ws_url": "wss://share-uk.example.com:8443",
+      "api_key": "API_KEY_UK_REPLACE_ME",
+      "api_secret": "API_SECRET_UK_REPLACE_ME",
+      "max_bitrate": 60000000,
+      "note": ""
+    }
+  }
+}

@@ -1,0 +1,23 @@
+# Compiled binaries & release archives
+*.exe
+*.dll
+*.zip
+*.tar.gz
+dist/
+
+# Secrets & local runtime configs (NEVER commit)
+web/config.json
+deploy/livekit/livekit.yaml
+*.pem
+*.key
+*.crt
+.env
+
+# Logs & backups
+*.log
+*.bak*
+*.old*
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

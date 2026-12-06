@@ -1,0 +1,17 @@
+[Unit]
+Description=TachanShare Web Token & Multi-Node Locator API
+After=network-online.target livekit.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=livekit
+Group=livekit
+WorkingDirectory=/opt/livekit/web
+Environment=SHARE_CONFIG=/opt/livekit/web/config.json
+ExecStart=/usr/bin/python3 /opt/livekit/web/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
