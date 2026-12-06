@@ -247,6 +247,30 @@ FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 
 ---
 
+## 借物表与致谢（Credits & Dependencies）
+
+本项目基于以下优秀的开源项目与工具构建：
+
+| 项目 | 协议 | 用途 |
+|---|---|---|
+| [LiveKit](https://github.com/livekit/livekit)（`livekit-server`、`server-sdk-go/v2`、`client-sdk-js`、`mediatransportutil`） | Apache-2.0 | WebRTC SFU 媒体转发、房间与信令协议、Go 推流 SDK、浏览器播放 SDK 与 Pacer 基础组件 |
+| [Pion WebRTC](https://github.com/pion/webrtc)（`webrtc/v4`、`interceptor`、`rtcp`） | MIT | Go 端 WebRTC 传输、RTCP NACK/PLI/RR 拥塞拦截、IVF/H.264/H.265/Ogg 媒体读取及本地 WHIP 服务端 |
+| [FFmpeg](https://ffmpeg.org/) | LGPL / GPL | Windows `gfxcapture` / `ddagrab` GPU 采集、NVENC / AMF / QSV / libx264 编码与 Opus 音频编码（运行时外部调用，不随本源码仓分发） |
+| [golang.org/x/sys/windows](https://pkg.go.dev/golang.org/x/sys/windows) | BSD-3-Clause | 纯 Go（零 CGO）调用 Win32 窗口枚举、高精度定时器、托盘与 COM / WASAPI 接口 |
+| [Nginx](https://nginx.org/) | 2-clause BSD | 主入口与扩展中转节点的 HTTPS / WSS 反向代理 |
+| [OBS Studio](https://obsproject.com/) | GPL-2.0 | 可选外部推流客户端，通过内置 WHIP 桥接直推 LiveKit 房间 |
+
+---
+
+## 思路参考（Design References）
+
+- **Windows 进程级音频隔离与混音**：参考 Microsoft 官方 [ApplicationLoopback](https://github.com/microsoft/windows-classic-samples/tree/main/Samples/ApplicationLoopback) 示例（Windows 10 2004+ `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`）以及 [bozbez/win-capture-audio](https://github.com/bozbez/win-capture-audio) / Discord 应用音频隔离的进程排除思路；本项目以纯 Go 零 CGO 直接调用 COM vtable，实现单窗精准采音与全屏多应用 48kHz 实时混音（自动排除常见语音软件进程）。
+- **低延迟 GPU 采集与编码调优**：参考 OBS Studio 与 [Sunshine](https://github.com/LizardByte/Sunshine) 在 Windows 下的低延迟串流实践，使用基于 `Windows.Graphics.Capture` 的 `gfxcapture` 滤镜配合 NVENC ULL + 紧凑 VBV（`-ldkfs`），并关闭易与 DX12 游戏/引擎争抢计算队列的 Spatial AQ。
+- **OBS WHIP 接入标准**：遵循 [RFC 9725 (WHIP)](https://datatracker.ietf.org/doc/html/rfc9725) 协议规范，在本地客户端内置轻量 WHIP 桥接并转发 RTCP PLI 关键帧请求。
+- **跨境高码率抗卡顿与闭环拥塞控制**：借鉴 WebRTC LeakyBucket Pacing、动态 `jitterBufferTarget` / `playoutDelayHint` 与 RTCP 拥塞反馈思路；针对 SFU 架构中「推流端感知不到观众下行丢包」的盲区，补充了观众侧 DataChannel 定向 `rx-cong` 反馈、自动阶梯降码率与拥塞态动态短 GOP。
+
+---
+
 ## License
 
 [MIT](./LICENSE)
