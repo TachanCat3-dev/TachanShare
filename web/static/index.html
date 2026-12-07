@@ -1326,23 +1326,24 @@
         if (!document.hidden && room) acquireSessionLocks();
       });
 
-      // Receiver-side adaptive jitter buffer smoothing to eliminate cross-ocean micro-stutters
+      // Receiver-side adaptive jitter buffer smoothing (Discord-style RTT-coupled ceiling so
+      // cross-ocean 170-230ms links can absorb a full 1xRTT NACK round-trip without freezing)
+      function computeReceiverBufferBounds(rttMs, isP2P) {
+        const rtt = Number(rttMs) || (isP2P ? 50 : 120);
+        if (isP2P) {
+          return { base: Math.max(40, Math.min(80, Math.round(rtt * 0.35))), cap: 130 };
+        }
+        if (rtt >= 150) {
+          const base = Math.max(105, Math.min(165, Math.round(rtt * 0.62)));
+          const cap = Math.min(340, Math.max(190, Math.round(rtt * 1.25 + 35)));
+          return { base, cap };
+        }
+        return { base: Math.max(60, Math.min(95, Math.round(rtt * 0.45))), cap: 140 };
+      }
+
       function applyReceiverSmoothing(receiver, rttMs, isP2P, boostMs = 0) {
         if (!receiver) return;
-        const rtt = Number(rttMs) || (isP2P ? 50 : 120);
-        let base, cap;
-        if (isP2P) {
-          base = Math.max(40, Math.min(80, Math.round(rtt * 0.35)));
-          cap = 120;
-        } else if (rtt >= 150) {
-          // Cross-ocean / high-RTT relay (US/UK): absorb reordering + single-NACK micro-spikes smoothly
-          base = Math.max(95, Math.min(130, Math.round(rtt * 0.55)));
-          cap = 160;
-        } else {
-          // Nearby relay (KR): keep crisp low-latency responsiveness
-          base = Math.max(60, Math.min(95, Math.round(rtt * 0.45)));
-          cap = 125;
-        }
+        const { base, cap } = computeReceiverBufferBounds(rttMs, isP2P);
         const targetMs = Math.min(cap, base + (boostMs || 0));
         try {
           if ("jitterBufferTarget" in receiver && receiver.jitterBufferTarget !== targetMs) {
@@ -2369,7 +2370,15 @@
         if (globalRtt !== null) lastGlobalRttMs = globalRtt;
         if (globalProto || globalRtt !== null) {
           const modeTag = currentTransport === "tcp" ? " (强制TCP)" : "";
-          netPill.textContent = `${currentNodeShort}节点: ${globalProto || "WebRTC"}${globalRtt !== null ? " · " + globalRtt + " ms" : ""}${modeTag}`;
+          const detourWarn = (globalRtt !== null && (
+            ((currentNode === "us" || currentNode === "us30") && globalRtt >= 245) ||
+            (currentNode === "uk" && globalRtt >= 285) ||
+            (currentNode === "kr" && globalRtt >= 145)
+          ));
+          netPill.textContent = `${currentNodeShort}节点: ${globalProto || "WebRTC"}${globalRtt !== null ? " · " + globalRtt + " ms" : ""}${modeTag}${detourWarn ? " ⚠疑似绕路" : ""}`;
+          netPill.title = detourWarn
+            ? `当前 RTT (${globalRtt}ms) 明显高于直连基线，可能被本机代理/TUN 绕路或二次封装，建议将中转节点 IP 加入直连与 TUN 排除列表`
+            : "";
         }
 
         for (const [key, rec] of tiles.entries()) {
@@ -2602,9 +2611,13 @@
                 } catch {}
               }
             } else {
-              // Gentle receiver smoothing synced across video & audio (react to freezes/NACK/jitter too, slow decay to prevent slow-mo sawtooth)
+              // Gentle receiver smoothing synced across video & audio (RTT-coupled ceiling so high-RTT
+              // NACK retransmissions arrive before playout deadline; slow decay prevents slow-mo sawtooth)
+              const rb = computeReceiverBufferBounds(lastGlobalRttMs, false);
+              const maxBoost = Math.max(30, rb.cap - rb.base);
               if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
-                rec.jitterBoostMs = Math.min(30, (rec.jitterBoostMs || 0) + 10);
+                const step = (freezeDelta > 0 || intervalLossPct >= 2.0) ? 15 : 10;
+                rec.jitterBoostMs = Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
                 rec.cleanRecvPolls = 0;
               } else if (nackDelta < 3 && jitterMs < 20) {
                 rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
@@ -2635,6 +2648,8 @@
                     freezeDelta,
                     nackDelta,
                     fps: fps || 0,
+                    rttMs: lastGlobalRttMs || 0,
+                    jbMs: jbMs || 0,
                   };
                   const bytes = encoder.encode(JSON.stringify(payload));
                   room.localParticipant.publishData(bytes, {

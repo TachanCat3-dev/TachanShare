@@ -36,6 +36,9 @@ import (
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
 	"github.com/pion/interceptor"
+	"github.com/pion/interceptor/pkg/cc"
+	"github.com/pion/interceptor/pkg/gcc"
+	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
@@ -713,20 +716,40 @@ func (f *audioBypassPacerFactory) SetVideoBitrate(bitrate int) {
 	}
 }
 
-func calcVideoPacerBitrate(mbps int) int {
-	if mbps < 4 {
-		mbps = 4
+func calcVideoPacerBitrateKbps(kbps int) int {
+	if kbps < 1500 {
+		kbps = 1500
 	}
-	mult := 1.35
-	if mbps > 15 {
-		// Tighter headroom above 15 Mbps prevents 50M streams from bursting at 68M+ and flooding routers/SFU buffers.
-		mult = 1.15
+	// Tight Discord-style pacing spreads frame packets across the full frame interval (16.67ms @ 60fps),
+	// preventing cross-ocean UDP micro-bursts and ECMP reordering while keeping headroom for keyframes.
+	mult := 1.25
+	extra := 800_000
+	if kbps > 15000 {
+		mult = 1.12
+		extra = 1_000_000
 	}
-	pb := int(float64(mbps)*1_000_000*mult) + 1_000_000
-	if pb < 6_000_000 {
-		pb = 6_000_000
+	pb := int(float64(kbps)*1000.0*mult) + extra
+	if pb < 2_500_000 {
+		pb = 2_500_000
 	}
 	return pb
+}
+
+func calcVideoPacerBitrate(mbps int) int {
+	if mbps < 2 {
+		mbps = 2
+	}
+	return calcVideoPacerBitrateKbps(mbps * 1000)
+}
+
+func formatBitrateTag(kbps int) string {
+	if kbps <= 0 {
+		return "0M"
+	}
+	if kbps%1000 == 0 {
+		return fmt.Sprintf("%dM", kbps/1000)
+	}
+	return fmt.Sprintf("%.1fM", float64(kbps)/1000.0)
 }
 
 // rtcpCongestionMonitor tracks incoming RTCP NACK / ReceiverReport loss / PLI feedback
@@ -834,6 +857,8 @@ type viewerCongestionReport struct {
 	FreezeDelta int     `json:"freezeDelta"`
 	NackDelta   int     `json:"nackDelta"`
 	FPS         int     `json:"fps"`
+	RttMs       int     `json:"rttMs,omitempty"`
+	JbMs        int     `json:"jbMs,omitempty"`
 }
 
 // viewerCongestionMonitor aggregates downstream congestion feedback sent by remote web viewers
@@ -1055,17 +1080,74 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	stopPrio := boostProcessPriority()
 	defer stopPrio()
 
+	// Discord-style slow-start: begin native streams at <=5 Mbps when user target > 6 Mbps
+	// so GCC TWCC can probe real cross-border headroom before ramping up, avoiding cold bufferbloat.
+	slowStartKbps := cfg.Mbps * 1000
+	if slowStartKbps > 6000 {
+		slowStartKbps = 5000
+	}
+	maxNodeBps := cfg.Mbps * 1_000_000
+	if tr.MaxBitrate > maxNodeBps {
+		maxNodeBps = tr.MaxBitrate
+	}
+	if maxNodeBps < 4_000_000 {
+		maxNodeBps = 4_000_000
+	}
+	if maxNodeBps > 60_000_000 {
+		maxNodeBps = 60_000_000
+	}
+
 	pacerFactory := &audioBypassPacerFactory{
 		videoFactory: pacer.NewPacerFactory(
 			pacer.LeakyBucketPacer,
 			pacer.WithSendInterval(2*time.Millisecond),
-			pacer.WithBitrate(calcVideoPacerBitrate(cfg.Mbps)),
+			pacer.WithBitrate(calcVideoPacerBitrateKbps(slowStartKbps)),
 			pacer.WithMaxLatency(60*time.Millisecond),
 		),
 		audioFactory: pacer.NewPacerFactory(pacer.PassThroughPacer),
 	}
 	congMon := &rtcpCongestionMonitor{}
 	rxMon := &viewerCongestionMonitor{}
+	var (
+		gccTargetKbps   atomic.Int64
+		gccActive       atomic.Bool
+		gccLastUpdateNs atomic.Int64
+	)
+	gccTargetKbps.Store(int64(slowStartKbps))
+
+	interceptors := []interceptor.Factory{&rtcpCongestionFactory{mon: congMon}}
+	ccFactory, ccErr := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
+		return gcc.NewSendSideBWE(
+			gcc.SendSideBWEPacer(gcc.NewNoOpPacer()),
+			gcc.SendSideBWEInitialBitrate(slowStartKbps*1000),
+			gcc.SendSideBWEMinBitrate(1_500_000),
+			gcc.SendSideBWEMaxBitrate(maxNodeBps),
+		)
+	})
+	twccHdrFactory, twccErr := twcc.NewHeaderExtensionInterceptor()
+	if ccErr == nil && twccErr == nil {
+		ccFactory.OnNewPeerConnection(func(id string, estimator cc.BandwidthEstimator) {
+			estimator.OnTargetBitrateChange(func(bps int) {
+				if bps <= 0 {
+					return
+				}
+				k := int64(bps / 1000)
+				if k < 1500 {
+					k = 1500
+				}
+				gccTargetKbps.Store(k)
+				gccActive.Store(true)
+				gccLastUpdateNs.Store(time.Now().UnixNano())
+			})
+		})
+		// Register cc BEFORE twccHdr so Pion Chain.BindLocalStream builds:
+		// nackResp -> pacer -> twccHdr (stamps TWCC seq#) -> cc (records OnSent(now)) -> socket.
+		interceptors = append(interceptors, ccFactory, twccHdrFactory)
+		log.Printf("[gcc] TWCC SendSideBWE enabled (init=%dkbps min=1500kbps max=%dkbps)", slowStartKbps, maxNodeBps/1000)
+	} else {
+		log.Printf("[gcc] disabled (ccErr=%v twccErr=%v)", ccErr, twccErr)
+	}
+
 	var localIdentity atomic.Value
 	roomCb := &lksdk.RoomCallback{
 		ParticipantCallback: lksdk.ParticipantCallback{
@@ -1100,7 +1182,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		lksdk.WithRetransmitBufferSize(8192),
 		lksdk.WithPacer(pacerFactory),
 		lksdk.WithIncludeDefaultInterceptors(true),
-		lksdk.WithInterceptors([]interceptor.Factory{&rtcpCongestionFactory{mon: congMon}}),
+		lksdk.WithInterceptors(interceptors),
 	)
 	if err != nil {
 		return fmt.Errorf("连接 LiveKit 失败: %w", err)
@@ -1246,28 +1328,38 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		return nil
 	}
 
-	applyLiveBitrateOnly := func(nextMbps int, limNote string) bool {
+	applyLiveBitrateKbps := func(nextKbps int, limNote string) bool {
 		if activeNative == nil {
 			return false
 		}
-		if err := activeNative.SetBitrate(int32(nextMbps * 1000)); err != nil {
-			log.Printf("[native-dll] SetBitrate(%dM) failed: %v", nextMbps, err)
+		if nextKbps < 1500 {
+			nextKbps = 1500
+		}
+		if err := activeNative.SetBitrate(int32(nextKbps)); err != nil {
+			log.Printf("[native-dll] SetBitrate(%dkbps) failed: %v", nextKbps, err)
 			return false
 		}
-		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(nextMbps))
+		pacerFactory.SetVideoBitrate(calcVideoPacerBitrateKbps(nextKbps))
+		roundedMbps := int(math.Round(float64(nextKbps) / 1000.0))
+		if roundedMbps < 2 {
+			roundedMbps = 2
+		}
 		state.mu.Lock()
-		state.mbps = nextMbps
+		state.mbps = roundedMbps
 		state.lim = limNote
-		state.activeCfg.Mbps = nextMbps
+		state.activeCfg.Mbps = roundedMbps
 		state.mu.Unlock()
-		log.Printf("[native-dll] 0ms live bitrate -> %d Mbps (zero restart, lim=%q)", nextMbps, limNote)
+		log.Printf("[native-dll] 0ms live bitrate -> %.2f Mbps (zero restart, lim=%q)", float64(nextKbps)/1000.0, limNote)
 		return true
 	}
 
-	startVideo := func(vcfg ShareConfig, gopMs int, limNote string) error {
+	startVideo := func(vcfg ShareConfig, initKbps int, gopMs int, limNote string) error {
 		stopVideo()
 
-		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(vcfg.Mbps))
+		if initKbps <= 0 {
+			initKbps = vcfg.Mbps * 1000
+		}
+		pacerFactory.SetVideoBitrate(calcVideoPacerBitrateKbps(initKbps))
 
 		// Prefer embedded zero-copy WGC -> D3D11 NV12 -> Media Foundation MFT DLL (Discord-style)
 		capMode := strings.ToLower(strings.TrimSpace(vcfg.Capture))
@@ -1290,7 +1382,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					Width:         maxW,
 					Height:        maxH,
 					FPS:           int32(vcfg.FPS),
-					BitrateKbps:   int32(vcfg.Mbps * 1000),
+					BitrateKbps:   int32(initKbps),
 					Codec:         codecStringToTC(candCodec),
 					GopSec:        gopSec,
 					CaptureCursor: 1,
@@ -1510,19 +1602,73 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 
 	curCfg := cfg
 	userTargetMbps := curCfg.Mbps
+	userTargetKbps := curCfg.Mbps * 1000
+	rxCapKbps := userTargetKbps
+	appliedKbps := slowStartKbps
 	effectiveMbps := curCfg.Mbps
 	gopMs := 2000
 	limText := ""
+	if appliedKbps < userTargetKbps {
+		limText = fmt.Sprintf("慢启动→%s", formatBitrateTag(appliedKbps))
+	}
 	congStreak := 0
 	quietStreak := 0
 	cleanStreak := 0
-	cooldownUntil := time.Now().Add(6 * time.Second)
+	cooldownUntil := time.Now().Add(4 * time.Second)
 
-	if err := startVideo(curCfg, gopMs, ""); err != nil {
+	if err := startVideo(curCfg, appliedKbps, gopMs, limText); err != nil {
 		return err
+	}
+	if activeNative == nil {
+		// FFmpeg fallback starts directly at curCfg.Mbps (no 0ms slow-start)
+		appliedKbps = userTargetKbps
+		limText = ""
 	}
 	syncAudio(curCfg.Audio, parseUint64Str(curCfg.HWND))
 
+	computeDesiredNativeKbps := func(now time.Time) (int, string) {
+		desired := userTargetKbps
+		reason := ""
+		if rxCapKbps < desired {
+			desired = rxCapKbps
+			reason = fmt.Sprintf("拥塞保护→%s", formatBitrateTag(desired))
+		}
+		if gccActive.Load() {
+			age := time.Duration(now.UnixNano() - gccLastUpdateNs.Load())
+			if age < 6*time.Second {
+				// Leave 8% headroom for RTP/SRTP + NACK overhead so wire rate stays under GCC capacity.
+				gEff := int(float64(gccTargetKbps.Load()) * 0.92)
+				if gEff < 1500 {
+					gEff = 1500
+				}
+				if gEff < desired {
+					desired = gEff
+					reason = fmt.Sprintf("GCC→%s", formatBitrateTag(desired))
+				}
+			}
+		} else if appliedKbps < desired {
+			// Before first TWCC feedback arrives, gently step slow-start upward so we never stall.
+			step := appliedKbps + 2000
+			if step < desired {
+				desired = step
+				reason = fmt.Sprintf("慢启动→%s", formatBitrateTag(desired))
+			}
+		}
+		if desired < 1500 {
+			desired = 1500
+		}
+		if desired > userTargetKbps {
+			desired = userTargetKbps
+		}
+		if desired >= userTargetKbps-200 {
+			desired = userTargetKbps
+			reason = ""
+		}
+		return desired, reason
+	}
+
+	gccTk := time.NewTicker(500 * time.Millisecond)
+	defer gccTk.Stop()
 	tk := time.NewTicker(2 * time.Second)
 	defer tk.Stop()
 	var prevFrames, prevBytes int64
@@ -1576,21 +1722,25 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			curCfg = merged
 			if userChangedVideo {
 				userTargetMbps = merged.Mbps
+				userTargetKbps = merged.Mbps * 1000
+				rxCapKbps = userTargetKbps
 				effectiveMbps = merged.Mbps
 				gopMs = 2000
 				limText = ""
 				congStreak = 0
 				quietStreak = 0
 				cleanStreak = 0
-				cooldownUntil = time.Now().Add(6 * time.Second)
+				cooldownUntil = time.Now().Add(4 * time.Second)
 				congMon.snapshotAndReset()
 				rxMon.snapshotAndReset()
-				if onlyBitrateChanged && applyLiveBitrateOnly(curCfg.Mbps, "") {
+				if onlyBitrateChanged && applyLiveBitrateKbps(userTargetKbps, "") {
+					appliedKbps = userTargetKbps
 					// 0ms seamless bitrate reconfiguration without restarting capture/encoder
 				} else {
+					appliedKbps = userTargetKbps
 					log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
 						curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
-					if err := startVideo(curCfg, gopMs, ""); err != nil {
+					if err := startVideo(curCfg, appliedKbps, gopMs, ""); err != nil {
 						return err
 					}
 				}
@@ -1598,6 +1748,26 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				state.mu.Lock()
 				state.activeCfg = curCfg
 				state.mu.Unlock()
+			}
+
+		case <-gccTk.C:
+			// Fast 500ms Discord-style GCC closed-loop control for 0ms native MFT encoder
+			if activeNative == nil {
+				continue
+			}
+			now := time.Now()
+			desiredKbps, nextLim := computeDesiredNativeKbps(now)
+			diff := desiredKbps - appliedKbps
+			dropThresh := max(250, appliedKbps*8/100)
+			riseThresh := max(400, appliedKbps*10/100)
+			shouldApply := (diff <= -dropThresh) ||
+				(diff >= riseThresh) ||
+				(desiredKbps == userTargetKbps && appliedKbps != userTargetKbps)
+			if shouldApply {
+				if applyLiveBitrateKbps(desiredKbps, nextLim) {
+					appliedKbps = desiredKbps
+					limText = nextLim
+				}
 			}
 
 		case <-tk.C:
@@ -1633,116 +1803,185 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					pliCount >= 3
 				severe := upSevere || downSevere
 
-				if severe && (effectiveMbps > 4 || gopMs > 500) {
-					congStreak++
-					quietStreak = 0
-					cleanStreak = 0
-					if congStreak >= 2 {
-						factor := 0.72
-						if rxMaxLoss >= 10.0 || lossPct >= 10.0 {
-							factor = 0.60
-						}
-						nextMbps := effectiveMbps
-						if effectiveMbps > 4 {
-							nextMbps = int(math.Round(float64(effectiveMbps) * factor))
-							if nextMbps >= effectiveMbps {
-								if effectiveMbps > 8 {
-									nextMbps = effectiveMbps - 2
-								} else {
-									nextMbps = effectiveMbps - 1
+				if activeNative != nil {
+					// Native 0ms MFT co-controller: smooth kbps step-down down to 1.5 Mbps floor
+					// to protect weak/mobile/cross-ocean viewers even when publisher->SFU uplink is 0% loss.
+					if severe && rxCapKbps > 1500 {
+						congStreak++
+						quietStreak = 0
+						cleanStreak = 0
+						if congStreak >= 2 {
+							factor := 0.76
+							if rxMaxLoss >= 10.0 || lossPct >= 10.0 {
+								factor = 0.62
+							}
+							baseKbps := min(rxCapKbps, appliedKbps)
+							if baseKbps < 1500 {
+								baseKbps = rxCapKbps
+							}
+							nextCap := int(math.Round(float64(baseKbps)*factor/100.0)) * 100
+							if nextCap >= rxCapKbps {
+								nextCap = rxCapKbps - 300
+							}
+							if nextCap < 1500 {
+								nextCap = 1500
+							}
+							if nextCap != rxCapKbps {
+								log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> rxCap %s->%s",
+									lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
+									formatBitrateTag(rxCapKbps), formatBitrateTag(nextCap))
+								rxCapKbps = nextCap
+								congStreak = 0
+								quietStreak = 0
+								cleanStreak = 0
+								cooldownUntil = now.Add(4 * time.Second)
+								desiredKbps, nextLim := computeDesiredNativeKbps(now)
+								if applyLiveBitrateKbps(desiredKbps, nextLim) {
+									appliedKbps = desiredKbps
+									limText = nextLim
 								}
 							}
-							if nextMbps < 4 {
-								nextMbps = 4
-							}
 						}
-						nextGopMs := gopMs
-						if rxFreezes >= 2 || rxMaxLoss >= 6.0 || lossPct >= 6.0 || pliCount >= 4 || gopMs <= 1000 {
-							nextGopMs = 500
-						} else {
-							nextGopMs = 1000
-						}
-
-						if nextMbps != effectiveMbps || (activeNative == nil && nextGopMs != gopMs) {
-							log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> step-down %dM->%dM gop=%dms->%dms",
-								lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
-								effectiveMbps, nextMbps, gopMs, nextGopMs)
-							effectiveMbps = nextMbps
-							if activeNative == nil {
-								gopMs = nextGopMs
-							}
-							if effectiveMbps < userTargetMbps {
-								limText = fmt.Sprintf("拥塞保护→%dM", effectiveMbps)
-							} else {
-								limText = "抗丢包模式"
-							}
+					} else if lossPct < 0.8 && nackPct < 1.0 && pliCount == 0 && rxReports == 0 {
+						quietStreak++
+						if quietStreak >= 2 {
 							congStreak = 0
-							quietStreak = 0
-							cleanStreak = 0
-							cooldownUntil = now.Add(8 * time.Second)
-							if !applyLiveBitrateOnly(effectiveMbps, limText) {
-								adjCfg := curCfg
-								adjCfg.Mbps = effectiveMbps
-								if err := startVideo(adjCfg, gopMs, limText); err != nil {
-									return err
+						}
+						if rxCapKbps < userTargetKbps {
+							cleanStreak++
+							if cleanStreak >= 6 { // 12s clean -> gently probe viewer cap back up
+								nextCap := int(math.Round(float64(rxCapKbps)*1.18/100.0)) * 100
+								if nextCap <= rxCapKbps {
+									nextCap = rxCapKbps + 400
+								}
+								if nextCap > userTargetKbps {
+									nextCap = userTargetKbps
+								}
+								log.Printf("[congestion] link clean 12s -> probing rxCap %s->%s (target=%s)",
+									formatBitrateTag(rxCapKbps), formatBitrateTag(nextCap), formatBitrateTag(userTargetKbps))
+								rxCapKbps = nextCap
+								cleanStreak = 0
+								cooldownUntil = now.Add(6 * time.Second)
+								desiredKbps, nextLim := computeDesiredNativeKbps(now)
+								if applyLiveBitrateKbps(desiredKbps, nextLim) {
+									appliedKbps = desiredKbps
+									limText = nextLim
 								}
 							}
 						}
-					}
-				} else if lossPct < 0.8 && nackPct < 0.8 && pliCount == 0 && rxReports == 0 {
-					quietStreak++
-					if quietStreak >= 2 {
-						congStreak = 0
-					}
-					if effectiveMbps < userTargetMbps || gopMs < 2000 {
-						cleanStreak++
-						if cleanStreak >= 15 {
-							nextMbps := effectiveMbps
-							if effectiveMbps < userTargetMbps {
-								nextMbps = int(math.Round(float64(effectiveMbps) * 1.2))
-								if nextMbps <= effectiveMbps {
-									if effectiveMbps >= 8 {
-										nextMbps = effectiveMbps + 2
-									} else {
-										nextMbps = effectiveMbps + 1
-									}
-								}
-								if nextMbps > userTargetMbps {
-									nextMbps = userTargetMbps
-								}
-							}
-							nextGopMs := gopMs
-							if nextMbps >= userTargetMbps {
-								nextGopMs = 2000
-							} else if gopMs < 1000 {
-								nextGopMs = 1000
-							}
-							log.Printf("[congestion] link clean 30s -> probing up %dM->%dM gop=%dms->%dms (target=%dM)",
-								effectiveMbps, nextMbps, gopMs, nextGopMs, userTargetMbps)
-							effectiveMbps = nextMbps
-							if activeNative == nil {
-								gopMs = nextGopMs
-							}
-							if effectiveMbps >= userTargetMbps && gopMs >= 2000 {
-								limText = ""
-							} else {
-								limText = fmt.Sprintf("拥塞恢复→%dM", effectiveMbps)
-							}
-							cleanStreak = 0
-							cooldownUntil = now.Add(10 * time.Second)
-							if !applyLiveBitrateOnly(effectiveMbps, limText) {
-								adjCfg := curCfg
-								adjCfg.Mbps = effectiveMbps
-								if err := startVideo(adjCfg, gopMs, limText); err != nil {
-									return err
-								}
-							}
+					} else {
+						quietStreak++
+						if quietStreak >= 2 {
+							congStreak = 0
 						}
 					}
 				} else {
-					quietStreak++
-					if quietStreak >= 2 {
-						congStreak = 0
+					// FFmpeg fallback: integer Mbps step-down (down to 2 Mbps) + dynamic GOP tightening
+					if severe && (effectiveMbps > 2 || gopMs > 500) {
+						congStreak++
+						quietStreak = 0
+						cleanStreak = 0
+						if congStreak >= 2 {
+							factor := 0.72
+							if rxMaxLoss >= 10.0 || lossPct >= 10.0 {
+								factor = 0.60
+							}
+							nextMbps := effectiveMbps
+							if effectiveMbps > 2 {
+								nextMbps = int(math.Round(float64(effectiveMbps) * factor))
+								if nextMbps >= effectiveMbps {
+									if effectiveMbps > 8 {
+										nextMbps = effectiveMbps - 2
+									} else {
+										nextMbps = effectiveMbps - 1
+									}
+								}
+								if nextMbps < 2 {
+									nextMbps = 2
+								}
+							}
+							nextGopMs := gopMs
+							if rxFreezes >= 2 || rxMaxLoss >= 6.0 || lossPct >= 6.0 || pliCount >= 4 || gopMs <= 1000 {
+								nextGopMs = 500
+							} else {
+								nextGopMs = 1000
+							}
+
+							if nextMbps != effectiveMbps || nextGopMs != gopMs {
+								log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> step-down %dM->%dM gop=%dms->%dms",
+									lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
+									effectiveMbps, nextMbps, gopMs, nextGopMs)
+								effectiveMbps = nextMbps
+								appliedKbps = effectiveMbps * 1000
+								gopMs = nextGopMs
+								if effectiveMbps < userTargetMbps {
+									limText = fmt.Sprintf("拥塞保护→%dM", effectiveMbps)
+								} else {
+									limText = "抗丢包模式"
+								}
+								congStreak = 0
+								quietStreak = 0
+								cleanStreak = 0
+								cooldownUntil = now.Add(8 * time.Second)
+								adjCfg := curCfg
+								adjCfg.Mbps = effectiveMbps
+								if err := startVideo(adjCfg, appliedKbps, gopMs, limText); err != nil {
+									return err
+								}
+							}
+						}
+					} else if lossPct < 0.8 && nackPct < 0.8 && pliCount == 0 && rxReports == 0 {
+						quietStreak++
+						if quietStreak >= 2 {
+							congStreak = 0
+						}
+						if effectiveMbps < userTargetMbps || gopMs < 2000 {
+							cleanStreak++
+							if cleanStreak >= 15 {
+								nextMbps := effectiveMbps
+								if effectiveMbps < userTargetMbps {
+									nextMbps = int(math.Round(float64(effectiveMbps) * 1.2))
+									if nextMbps <= effectiveMbps {
+										if effectiveMbps >= 8 {
+											nextMbps = effectiveMbps + 2
+										} else {
+											nextMbps = effectiveMbps + 1
+										}
+									}
+									if nextMbps > userTargetMbps {
+										nextMbps = userTargetMbps
+									}
+								}
+								nextGopMs := gopMs
+								if nextMbps >= userTargetMbps {
+									nextGopMs = 2000
+								} else if gopMs < 1000 {
+									nextGopMs = 1000
+								}
+								log.Printf("[congestion] link clean 30s -> probing up %dM->%dM gop=%dms->%dms (target=%dM)",
+									effectiveMbps, nextMbps, gopMs, nextGopMs, userTargetMbps)
+								effectiveMbps = nextMbps
+								appliedKbps = effectiveMbps * 1000
+								gopMs = nextGopMs
+								if effectiveMbps >= userTargetMbps && gopMs >= 2000 {
+									limText = ""
+								} else {
+									limText = fmt.Sprintf("拥塞恢复→%dM", effectiveMbps)
+								}
+								cleanStreak = 0
+								cooldownUntil = now.Add(10 * time.Second)
+								adjCfg := curCfg
+								adjCfg.Mbps = effectiveMbps
+								if err := startVideo(adjCfg, appliedKbps, gopMs, limText); err != nil {
+									return err
+								}
+							}
+						}
+					} else {
+						quietStreak++
+						if quietStreak >= 2 {
+							congStreak = 0
+						}
 					}
 				}
 			}
@@ -1766,9 +2005,14 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			if tray != nil {
 				tray.updateTooltip(fmt.Sprintf("TachanShare · %dfps · %.1fMbps (右键退出)", df, float64(db)/1000.0))
 			}
-			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 {
-				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%dM gop=%dms) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
-					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0, effectiveMbps, gopMs,
+			gccTag := "-"
+			if gccActive.Load() {
+				gccTag = formatBitrateTag(int(gccTargetKbps.Load()))
+			}
+			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 || gccActive.Load() {
+				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%s gcc=%s rxCap=%s gop=%dms) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
+					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0,
+					formatBitrateTag(appliedKbps), gccTag, formatBitrateTag(rxCapKbps), gopMs,
 					nackPkts, nackPct, lossPct, pliCount, rxReports, rxMaxLoss, rxFreezes, curEncLabel)
 			} else {
 				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps | %s",

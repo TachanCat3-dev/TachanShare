@@ -445,6 +445,15 @@ struct CaptureSession {
         return codecApi->SetValue(&key, &v);
     }
 
+    uint32_t computeTightVbvBytes(uint32_t bps, int32_t fps) const {
+        // Discord/ULL style tight ~4-frame VBV (~67ms @ 60fps) prevents large IDR/scene-change
+        // bursts from overflowing cross-ocean UDP queues and triggering ECMP reordering/loss.
+        int32_t safeFps = std::max<int32_t>(15, fps);
+        uint64_t frameBudgetBits = (static_cast<uint64_t>(bps) * 4ull) / static_cast<uint64_t>(safeFps);
+        uint32_t vbvBits = static_cast<uint32_t>(std::min<uint64_t>(frameBudgetBits, static_cast<uint64_t>(bps) / 8ull));
+        return std::max<uint32_t>(vbvBits, 65536u);
+    }
+
     void applyCodecSettings(int32_t kbps, int32_t fps, int32_t gopSec) {
         uint32_t bps = static_cast<uint32_t>(std::max(200, kbps)) * 1000u;
         setCodecBool(CODECAPI_AVLowLatencyMode, true);
@@ -454,8 +463,8 @@ struct CaptureSession {
         }
         setCodecU32(CODECAPI_AVEncCommonMeanBitRate, bps);
         setCodecU32(CODECAPI_AVEncCommonMaxBitRate, bps);
-        // Tight ~250ms VBV buffer for low latency
-        setCodecU32(CODECAPI_AVEncCommonBufferSize, std::max<uint32_t>(bps / 4u, 65536u));
+        // Tight ~4-frame VBV (~67ms @ 60fps) for low-latency cross-border UDP streaming
+        setCodecU32(CODECAPI_AVEncCommonBufferSize, computeTightVbvBytes(bps, fps));
         // Zero B-frames for minimum latency
         setCodecU32(CODECAPI_AVEncMPVDefaultBPictureCount, 0u);
         setCodecU32(CODECAPI_AVEncMPVGOPSize, static_cast<uint32_t>(std::max(1, fps * gopSec)));
@@ -1086,12 +1095,13 @@ struct CaptureSession {
     }
 
     void applyDynamicControlsBeforeInput() {
-        // 1. 0ms Live Bitrate Reconfiguration
+        // 1. 0ms Live Bitrate Reconfiguration (with proportional tight VBV update)
         int32_t newKbps = pendingBitrateKbps.exchange(0, std::memory_order_acq_rel);
         if (newKbps > 0) {
             uint32_t bps = static_cast<uint32_t>(std::max(200, newKbps)) * 1000u;
             setCodecU32(CODECAPI_AVEncCommonMeanBitRate, bps);
             setCodecU32(CODECAPI_AVEncCommonMaxBitRate, bps);
+            setCodecU32(CODECAPI_AVEncCommonBufferSize, computeTightVbvBytes(bps, cfg.fps));
             activeBitrateKbps.store(newKbps, std::memory_order_relaxed);
             bitrateUpdates.fetch_add(1, std::memory_order_relaxed);
         }
