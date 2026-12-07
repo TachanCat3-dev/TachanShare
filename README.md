@@ -175,7 +175,7 @@ sudo curl -fsSL "https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-clie
 编辑 `/opt/livekit/web/config.json`：
 - 修改 `room_password` 为你的房间访问密码；
 - 按实际部署的节点填写 `nodes`（`ws_url`、`api_key`、`api_secret`、`max_bitrate`）；
-- 若调整了节点 ID / 名称，同步修改 `web/static/index.html` 内的 `in-node`、`node-select` 与 `NODE_META`。
+- 前端页面启动时会自动请求 `GET /api/nodes` 动态渲染节点列表与码率上限，增删节点或改限速无需修改 `index.html`。
 
 启动控制面服务：
 

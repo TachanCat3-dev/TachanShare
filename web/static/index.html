@@ -925,12 +925,13 @@
       const transportSelect = $("transport-select");
       const modeSelect = $("mode-select");
 
-      const NODE_META = {
+      let NODE_META = {
         kr: { shortLabel: "首尔 30M", maxBitrate: 20_000_000 },
         us: { shortLabel: "洛杉矶 200M", maxBitrate: 60_000_000 },
         us30: { shortLabel: "洛杉矶 30M", maxBitrate: 12_000_000 },
         uk: { shortLabel: "伦敦 500M", maxBitrate: 60_000_000 },
       };
+      let defaultNodeId = "kr";
       let currentNode = "kr";
       let currentNodeShort = "首尔 30M";
       let currentNodeMaxBitrate = 20_000_000;
@@ -960,12 +961,80 @@
       }
 
       function syncNodeSelection(nid) {
-        const valid = NODE_META[nid] ? nid : "kr";
+        const firstKey = Object.keys(NODE_META)[0] || "kr";
+        const fallback = NODE_META[defaultNodeId] ? defaultNodeId : firstKey;
+        const valid = NODE_META[nid] ? nid : fallback;
         currentNode = valid;
-        currentNodeShort = NODE_META[valid].shortLabel;
-        currentNodeMaxBitrate = NODE_META[valid].maxBitrate;
-        nodeSelect.value = valid;
+        currentNodeShort = (NODE_META[valid] && NODE_META[valid].shortLabel) || valid;
+        currentNodeMaxBitrate = (NODE_META[valid] && NODE_META[valid].maxBitrate) || 10_000_000;
+        if (nodeSelect && Array.from(nodeSelect.options).some((o) => o.value === valid)) {
+          nodeSelect.value = valid;
+        }
         localStorage.setItem("sfu_node", valid);
+      }
+
+      async function loadNodesFromApi() {
+        try {
+          const r = await fetch("/api/nodes", { cache: "no-store" });
+          if (!r.ok) return;
+          const d = await r.json();
+          if (!d || !Array.isArray(d.nodes) || !d.nodes.length) return;
+          const nextMeta = {};
+          for (const item of d.nodes) {
+            if (!item || !item.id) continue;
+            nextMeta[item.id] = {
+              label: item.label || item.shortLabel || item.id,
+              shortLabel: item.shortLabel || item.label || item.id,
+              maxBitrate: Number(item.maxBitrate) || 10_000_000,
+              note: item.note || "",
+            };
+          }
+          const ids = Object.keys(nextMeta);
+          if (!ids.length) return;
+          NODE_META = nextMeta;
+          defaultNodeId = nextMeta[d.default] ? d.default : ids[0];
+
+          const prevInNode = inNode ? inNode.value : "auto";
+          if (inNode) {
+            inNode.innerHTML = "";
+            const autoOpt = document.createElement("option");
+            autoOpt.value = "auto";
+            autoOpt.textContent = "自动定位（优先进入该房间已有人的节点）";
+            inNode.appendChild(autoOpt);
+            for (const item of d.nodes) {
+              if (!item || !item.id) continue;
+              const opt = document.createElement("option");
+              opt.value = item.id;
+              const mbps = Math.round((Number(item.maxBitrate) || 10_000_000) / 1_000_000);
+              const notePart = item.note ? `${item.note} · ` : "";
+              opt.textContent = `${item.label || item.id}（${notePart}限 ${mbps} Mbps）`;
+              inNode.appendChild(opt);
+            }
+            if (NODE_META[qNode]) {
+              inNode.value = qNode;
+            } else if (prevInNode === "auto" || NODE_META[prevInNode]) {
+              inNode.value = prevInNode;
+            } else {
+              inNode.value = "auto";
+            }
+          }
+
+          if (nodeSelect) {
+            nodeSelect.innerHTML = "";
+            for (const item of d.nodes) {
+              if (!item || !item.id) continue;
+              const opt = document.createElement("option");
+              opt.value = item.id;
+              opt.textContent = `节点: ${item.shortLabel || item.label || item.id}`;
+              nodeSelect.appendChild(opt);
+            }
+          }
+
+          const desired = NODE_META[qNode]
+            ? qNode
+            : (NODE_META[currentNode] ? currentNode : (NODE_META[localStorage.getItem("sfu_node")] ? localStorage.getItem("sfu_node") : defaultNodeId));
+          syncNodeSelection(desired);
+        } catch {}
       }
 
       function syncTransportSelection(tr) {
@@ -1078,11 +1147,12 @@
         bitrateSelect.value = savedBitrate;
       }
       const qNode = (params.get("node") || "").toLowerCase();
-      const initNode = NODE_META[qNode] ? qNode : (localStorage.getItem("sfu_node") || "kr");
+      const initNode = NODE_META[qNode] ? qNode : (localStorage.getItem("sfu_node") || defaultNodeId);
       syncNodeSelection(initNode);
       if (inNode) {
         inNode.value = NODE_META[qNode] ? qNode : "auto";
       }
+      loadNodesFromApi();
 
       let roomHintTimer = null;
       async function probeLoginRoomStatus() {
@@ -3325,7 +3395,7 @@
               "正在唤醒本机极速采集引擎...",
               "如浏览器弹出打开 TachanShare 提示，请勾选「始终允许」并确认"
             );
-            triggerProtocolURI("tachanshare://picker?autoExit=1");
+            triggerProtocolURI("tachanshare://picker?autoExit=1&origin=" + encodeURIComponent(location.origin));
             nativeWokenForPicker = true;
 
             const deadline = Date.now() + 6500;
@@ -3993,7 +4063,7 @@
         btnCopyWhip.onclick = async () => {
           if (!sessionCreds) return;
           const ownerId = (room && room.localParticipant && room.localParticipant.identity) || "";
-          const whipUrl = `http://127.0.0.1:17885/whip?room=${encodeURIComponent(currentRoomName)}&node=${encodeURIComponent(currentNode)}&name=${encodeURIComponent(sessionCreds.name)}&ownerIdentity=${encodeURIComponent(ownerId)}`;
+          const whipUrl = `http://127.0.0.1:17885/whip?server=${encodeURIComponent(location.origin)}&room=${encodeURIComponent(currentRoomName)}&node=${encodeURIComponent(currentNode)}&name=${encodeURIComponent(sessionCreds.name)}&ownerIdentity=${encodeURIComponent(ownerId)}`;
           try {
             await navigator.clipboard.writeText(whipUrl);
             btnCopyWhip.textContent = "✓ 已复制 WHIP 地址（Bearer 填房间密码）";

@@ -13,7 +13,11 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CFG_PATH = os.environ.get("SHARE_CONFIG", "/opt/livekit/web/config.json")
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_DEFAULT_CFG = "/opt/livekit/web/config.json"
+if not os.path.exists(_DEFAULT_CFG):
+    _DEFAULT_CFG = os.path.join(_BASE_DIR, "config.json")
+CFG_PATH = os.environ.get("SHARE_CONFIG", _DEFAULT_CFG)
 with open(CFG_PATH, "r", encoding="utf-8") as f:
     CFG = json.load(f)
 
@@ -33,6 +37,7 @@ NODES = CFG.get("nodes") or {
 
 FAIL_WINDOW = 300
 MAX_FAILS = 12
+_fail_lock = threading.Lock()
 fail_log = defaultdict(list)
 
 _rooms_cache_lock = threading.Lock()
@@ -180,19 +185,24 @@ def locate_room(room: str, preferred_node: str = "", force_refresh: bool = False
     return best_node, node_stats
 
 
-INDEX_HTML_PATH = "/opt/livekit/web/static/index.html"
+INDEX_HTML_PATH = os.environ.get(
+    "SHARE_INDEX_HTML",
+    os.path.join(_BASE_DIR, "static", "index.html"),
+)
+_ui_ver_cache_lock = threading.Lock()
 _ui_ver_cache = {"mtime": 0.0, "ver": ""}
 
 
 def get_ui_version() -> str:
     try:
         st = os.stat(INDEX_HTML_PATH)
-        if st.st_mtime != _ui_ver_cache["mtime"]:
-            raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(40000)
-            m = re.search(r'PAGE_UI_VERSION\s*=\s*"([^"]+)"', raw)
-            _ui_ver_cache["ver"] = m.group(1) if m else str(int(st.st_mtime))
-            _ui_ver_cache["mtime"] = st.st_mtime
-        return _ui_ver_cache["ver"]
+        with _ui_ver_cache_lock:
+            if st.st_mtime != _ui_ver_cache["mtime"]:
+                raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(40000)
+                m = re.search(r'PAGE_UI_VERSION\s*=\s*"([^"]+)"', raw)
+                _ui_ver_cache["ver"] = m.group(1) if m else str(int(st.st_mtime))
+                _ui_ver_cache["mtime"] = st.st_mtime
+            return _ui_ver_cache["ver"]
     except Exception:
         return ""
 
@@ -230,15 +240,24 @@ class Handler(BaseHTTPRequestHandler):
     def _check_password(self, data: dict) -> bool:
         ip = self._client_ip()
         now = time.time()
-        fail_log[ip] = [t for t in fail_log[ip] if now - t < FAIL_WINDOW]
-        if len(fail_log[ip]) >= MAX_FAILS:
-            self._send_json(429, {"error": "密码错误次数过多，请 5 分钟后再试"})
-            return False
-        pw = str(data.get("password") or "")
-        if not hmac.compare_digest(pw, ROOM_PASSWORD):
-            fail_log[ip].append(now)
-            self._send_json(401, {"error": "访问密码错误"})
-            return False
+        with _fail_lock:
+            recent = [t for t in fail_log.get(ip, ()) if now - t < FAIL_WINDOW]
+            if recent:
+                fail_log[ip] = recent
+            else:
+                fail_log.pop(ip, None)
+            if len(recent) >= MAX_FAILS:
+                self._send_json(429, {"error": "密码错误次数过多，请 5 分钟后再试"})
+                return False
+            pw = str(data.get("password") or "")
+            if not hmac.compare_digest(pw, ROOM_PASSWORD):
+                fail_log[ip].append(now)
+                if len(fail_log) > 2048:
+                    stale = [k for k, ts in fail_log.items() if not any(now - t < FAIL_WINDOW for t in ts)]
+                    for k in stale:
+                        fail_log.pop(k, None)
+                self._send_json(401, {"error": "访问密码错误"})
+                return False
         return True
 
     def do_GET(self):

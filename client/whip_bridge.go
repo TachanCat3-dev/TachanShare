@@ -123,13 +123,15 @@ type whipManager struct {
 	mu          sync.Mutex
 	sessions    map[string]*whipSession
 	state       *SessionState
+	guard       *originGuard
 	stopNative  func()
 }
 
-func newWhipManager(state *SessionState, stopNative func()) *whipManager {
+func newWhipManager(state *SessionState, guard *originGuard, stopNative func()) *whipManager {
 	return &whipManager{
 		sessions:   map[string]*whipSession{},
 		state:      state,
+		guard:      guard,
 		stopNative: stopNative,
 	}
 }
@@ -189,10 +191,14 @@ func newWHIPAPI() (*webrtc.API, error) {
 }
 
 func (m *whipManager) handleHTTP(w http.ResponseWriter, r *http.Request) {
-	writeCORS(w, r)
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, DELETE, PATCH, OPTIONS")
-	w.Header().Set("Access-Control-Expose-Headers", "Location, Link, Accept-Patch")
+	if m.guard != nil && !m.guard.writeCORS(w, r) {
+		return
+	}
+	if r.Header.Get("Origin") != "" {
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, DELETE, PATCH, OPTIONS")
+		w.Header().Set("Access-Control-Expose-Headers", "Location, Link, Accept-Patch")
+	}
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)

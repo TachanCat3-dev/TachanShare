@@ -6,7 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -68,6 +71,7 @@ type ShareConfig struct {
 	Capture    string `json:"capture"`    // "auto", "gfxcapture", "ddagrab"
 	Audio         bool   `json:"audio"`         // capture Windows desktop audio (WASAPI loopback)
 	OwnerIdentity string `json:"ownerIdentity"` // browser participant identity owning this native publisher
+	Origin        string `json:"origin,omitempty"`
 	FFmpeg        string `json:"ffmpeg"`
 	AutoExit   bool   `json:"autoExit"`
 }
@@ -1577,10 +1581,18 @@ func parseProtocolURI(raw string) (string, ShareConfig, error) {
 		Codec:      q.Get("codec"),
 		Capture:    q.Get("capture"),
 		Audio:      q.Get("audio") == "1" || strings.EqualFold(q.Get("audio"), "true"),
+		Origin:     q.Get("origin"),
 		AutoExit:   q.Get("autoExit") != "0",
 	}
+	if cfg.Origin == "" && cfg.Server != "" {
+		cfg.Origin = cfg.Server
+	}
 	if cfg.Server == "" {
-		cfg.Server = "https://share.example.com"
+		if norm := normalizeOrigin(cfg.Origin); norm != "" {
+			cfg.Server = norm
+		} else {
+			cfg.Server = "https://share.example.com"
+		}
 	}
 	if cfg.Name == "" {
 		cfg.Name = "Host"
@@ -1597,30 +1609,169 @@ func parseProtocolURI(raw string) (string, ShareConfig, error) {
 	return action, cfg, nil
 }
 
+func normalizeOrigin(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+func ipcKeyPath(port int) string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("TachanShare.%d.key", port))
+}
+
+func generateIPCKey() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+type originGuard struct {
+	port    int
+	ipcKey  string
+	keyFile string
+	mu      sync.RWMutex
+	allowed map[string]bool
+}
+
+func newOriginGuard(port int, initialOrigins ...string) *originGuard {
+	g := &originGuard{
+		port:    port,
+		ipcKey:  generateIPCKey(),
+		keyFile: ipcKeyPath(port),
+		allowed: make(map[string]bool),
+	}
+	_ = os.WriteFile(g.keyFile, []byte(g.ipcKey), 0600)
+	for _, raw := range initialOrigins {
+		g.allow(raw)
+	}
+	return g
+}
+
+func (g *originGuard) cleanup() {
+	if g == nil || g.keyFile == "" {
+		return
+	}
+	if raw, err := os.ReadFile(g.keyFile); err == nil && strings.TrimSpace(string(raw)) == g.ipcKey {
+		_ = os.Remove(g.keyFile)
+	}
+}
+
+func (g *originGuard) allow(raw string) bool {
+	norm := normalizeOrigin(raw)
+	if norm == "" {
+		return false
+	}
+	g.mu.Lock()
+	g.allowed[norm] = true
+	g.mu.Unlock()
+	return true
+}
+
+func (g *originGuard) isLocalOrigin(norm string) bool {
+	return norm == fmt.Sprintf("http://127.0.0.1:%d", g.port) ||
+		norm == fmt.Sprintf("http://localhost:%d", g.port)
+}
+
+func (g *originGuard) isAllowedOrigin(raw string) bool {
+	norm := normalizeOrigin(raw)
+	if norm == "" {
+		return false
+	}
+	if g.isLocalOrigin(norm) {
+		return true
+	}
+	g.mu.RLock()
+	ok := g.allowed[norm]
+	g.mu.RUnlock()
+	return ok
+}
+
+func (g *originGuard) verifyIPCKey(key string) bool {
+	if g == nil || g.ipcKey == "" || key == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(key), []byte(g.ipcKey)) == 1
+}
+
+// writeCORS enforces an Origin allowlist for browser requests to localhost:17885.
+// Non-browser local callers (no Origin header) are permitted without CORS headers.
+// Unauthorized browser origins receive 403 without Access-Control-Allow-Origin.
+func (g *originGuard) writeCORS(w http.ResponseWriter, r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	norm := normalizeOrigin(origin)
+	if !g.isAllowedOrigin(norm) {
+		if r.Body != nil {
+			_, _ = io.CopyN(io.Discard, r.Body, 4096)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"origin not allowed"}`))
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Vary", "Origin")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Allow-Private-Network", "true")
+	return true
+}
+
+func (g *originGuard) enforceServerMatchesOrigin(w http.ResponseWriter, r *http.Request, cfg *ShareConfig) bool {
+	origin := normalizeOrigin(r.Header.Get("Origin"))
+	if origin == "" || g.isLocalOrigin(origin) {
+		return true
+	}
+	if strings.TrimSpace(cfg.Server) == "" {
+		cfg.Server = origin
+		return true
+	}
+	if normalizeOrigin(cfg.Server) != origin {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"ok":false,"error":"server origin mismatch"}`))
+		return false
+	}
+	return true
+}
+
 func forwardToRunning(port int, path string, payload any) bool {
+	return forwardToRunningWithKey(port, path, payload, false)
+}
+
+func forwardToRunningWithKey(port int, path string, payload any, withIPCKey bool) bool {
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
 	var body io.Reader
 	if payload != nil {
 		b, _ := json.Marshal(payload)
 		body = bytes.NewReader(b)
 	}
-	resp, err := client.Post(fmt.Sprintf("http://127.0.0.1:%d%s", port, path), "application/json", body)
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), body)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if withIPCKey {
+		if raw, err := os.ReadFile(ipcKeyPath(port)); err == nil {
+			req.Header.Set("X-Tachan-IPC-Key", strings.TrimSpace(string(raw)))
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
-}
-
-func writeCORS(w http.ResponseWriter, r *http.Request) {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = "*"
-	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Allow-Private-Network", "true")
 }
 
 const uiHTML = `<!doctype html>
@@ -1753,6 +1904,7 @@ func main() {
 	ffmpeg := flag.String("ffmpeg", "", "path to ffmpeg.exe")
 	duration := flag.Int("duration", 0, "auto-stop after N seconds")
 	uiPort := flag.Int("ui-port", 17885, "local API/UI port")
+	allowOriginFlag := flag.String("allow-origin", "", "comma-separated allowed web origins for local API")
 	registerOnly := flag.Bool("register-only", false, "register tachanshare:// protocol and exit")
 	unregisterOnly := flag.Bool("unregister", false, "remove tachanshare:// protocol and exit")
 	flag.Parse()
@@ -1814,10 +1966,18 @@ func main() {
 	}
 
 	if protoAction == "start" {
+		if protoCfg.Origin != "" {
+			_ = forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true)
+		}
 		if forwardToRunning(*uiPort, "/api/start", protoCfg) {
 			return
 		}
 	} else if protoAction == "picker" {
+		if protoCfg.Origin != "" {
+			if forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true) {
+				return
+			}
+		}
 		if forwardToRunning(*uiPort, "/api/ping", nil) {
 			return
 		}
@@ -1833,6 +1993,18 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s failed: %v", addr, err)
 	}
+
+	var initOrigins []string
+	if protoCfg.Origin != "" {
+		initOrigins = append(initOrigins, protoCfg.Origin)
+	}
+	for _, part := range strings.Split(*allowOriginFlag, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			initOrigins = append(initOrigins, p)
+		}
+	}
+	guard := newOriginGuard(*uiPort, initOrigins...)
+	defer guard.cleanup()
 
 	state := &SessionState{
 		status:        "就绪",
@@ -1856,7 +2028,7 @@ func main() {
 			<-done
 		}
 	}
-	whipMgr = newWhipManager(state, func() {
+	whipMgr = newWhipManager(state, guard, func() {
 		state.mu.Lock()
 		cancel := state.cancel
 		done := state.done
@@ -1874,6 +2046,7 @@ func main() {
 	shutdownApp := func() {
 		exitOnce.Do(func() {
 			stopCurrent()
+			guard.cleanup()
 			if state.tray != nil {
 				state.tray.remove()
 			}
@@ -1981,8 +2154,33 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(uiHTML))
 	})
+	mux.HandleFunc("/api/allow-origin", func(w http.ResponseWriter, r *http.Request) {
+		// Strictly local-process IPC only: never allow browser requests (which always carry Origin)
+		// and require the per-instance random IPC key from %TEMP%/TachanShare.<port>.key.
+		if r.Header.Get("Origin") != "" || !guard.verifyIPCKey(strings.TrimSpace(r.Header.Get("X-Tachan-IPC-Key"))) {
+			if r.Body != nil {
+				_, _ = io.CopyN(io.Discard, r.Body, 4096)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"forbidden"}`))
+			return
+		}
+		var body struct {
+			Origin string `json:"origin"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !guard.allow(body.Origin) {
+			http.Error(w, `{"ok":false,"error":"invalid origin"}`, http.StatusBadRequest)
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
 	mux.HandleFunc("/api/sources", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -1992,7 +2190,9 @@ func main() {
 		_ = json.NewEncoder(w).Encode(listCaptureSources())
 	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2002,7 +2202,9 @@ func main() {
 		_ = json.NewEncoder(w).Encode(state.snapshot())
 	})
 	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2012,7 +2214,9 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/api/start", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2022,12 +2226,17 @@ func main() {
 			http.Error(w, `{"error":"invalid json"}`, 400)
 			return
 		}
+		if !guard.enforceServerMatchesOrigin(w, r, &cfg) {
+			return
+		}
 		_ = startSession(cfg)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/api/update", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2036,6 +2245,9 @@ func main() {
 		var cfg ShareConfig
 		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 			http.Error(w, `{"ok":false,"error":"invalid json"}`, 400)
+			return
+		}
+		if !guard.enforceServerMatchesOrigin(w, r, &cfg) {
 			return
 		}
 		state.mu.Lock()
@@ -2072,7 +2284,9 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true,"mode":"restart"}`))
 	})
 	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2085,7 +2299,9 @@ func main() {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/api/exit", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -2103,7 +2319,9 @@ func main() {
 	mux.HandleFunc("/whip", whipMgr.handleHTTP)
 	mux.HandleFunc("/whip/", whipMgr.handleHTTP)
 	mux.HandleFunc("/api/unregister", func(w http.ResponseWriter, r *http.Request) {
-		writeCORS(w, r)
+		if !guard.writeCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
