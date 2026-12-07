@@ -1,9 +1,9 @@
-TachanShare 极速屏幕共享插件（Windows 64 位绿色版）
-====================================================
+TachanShare 极速屏幕共享插件（Windows 64 位单文件零依赖版）
+============================================================
 
 使用步骤（只需操作一次）：
-1. 请将本压缩包【完整解压】到固定目录（例如 D:\TachanShare，不要直接在压缩包内运行）。
-   确保 TachanShare.exe 与 ffmpeg.exe 位于同一文件夹内。
+1. 请将本压缩包【解压】到固定目录（例如 D:\TachanShare，不要直接在压缩包内运行）。
+   本版已内置 GPU 零拷贝采集编码引擎与 Opus 音频编码器，无需 FFmpeg 或任何运行库。
 2. 双击运行一次 TachanShare.exe 完成自动注册（无需管理员权限）。
    - 如弹出 Windows SmartScreen 保护提示，点击「更多信息」→「仍要运行」即可。
    - 注册完成后关闭弹出页面或直接切回浏览器即可。
@@ -11,8 +11,11 @@ TachanShare 极速屏幕共享插件（Windows 64 位绿色版）
    - 浏览器首次提示“打开 TachanShare”时，勾选「始终允许」并确认。
 
 特性说明：
-- 默认优先 AV1 硬件编码，不支持时自动降级 H.265 / H.264 硬件编码（NVENC / AMF / QSV）或 CPU 软编。
-- Windows 10 2004+ / Win11 自动启用进程级语音隔离：
+- 全显存零拷贝管线（WGC → D3D11 NV12 → Media Foundation 硬件 MFT），单文件零依赖：
+  * 自动适配 NVIDIA / AMD / Intel 显卡硬件编码（AV1 / H.265 / H.264），无硬编时自动回落系统软编；
+  * 支持 0ms 无感动态调码率（网页切码率 / 拥塞保护不黑屏、不重启编码器）；
+  * 收到 RTCP PLI 丢包反馈后下一帧立即出 IDR 关键帧（~3-4ms 恢复画面）。
+- Windows 10 2004+ / Win11 自动启用进程级语音隔离（内置 libopus 128kbps CBR + FEC）：
   * 共享单个窗口时，仅捕获该应用自身声音；
   * 共享整个屏幕时，自动启用多应用混音器，排除 TeamSpeak / QQ / 微信 / Discord / KOOK / OOPZ / YY / 腾讯会议 / 飞书 / 钉钉 / Zoom / Teams 等常见语音软件（不影响音乐 / 游戏 / 浏览器声音）。
 - 支持 OBS WHIP 直推：保持 TachanShare.exe 运行，在网页右上角「⚙ 高级 → 复制 OBS WHIP 服务器地址」填入 OBS 推流设置（服务选 WHIP，Bearer 令牌填房间密码）。

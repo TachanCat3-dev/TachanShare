@@ -8,13 +8,16 @@
 
 ## 核心特性
 
-### 1. 双模式共享 + 实时无感调参
+### 1. 双模式共享 + 类 Discord 零拷贝直编 + 0ms 无感调参
 - **浏览器模式**：支持 SFU 中转与 P2P 直连（失败自动回退 SFU），零客户端依赖。
-- **⚡ 极速模式（Windows 原生客户端 `TachanShare.exe`）**：
+- **⚡ 极速模式（Windows 原生单文件客户端 `TachanShare.exe`，约 8.5 MB 压缩包，零 FFmpeg 依赖）**：
   - 通过 `tachanshare://` 自定义协议由网页一键唤醒，关闭网页后自动退出（无开机自启、无后台常驻）。
-  - 基于 `gfxcapture`（Windows Graphics Capture，绕过全屏游戏/DX12 遮挡降帧）+ `AV1 / H.265 / H.264` 硬件编码（自动探测 **NVENC → AMF → QSV → libx264**）。
-  - 支持最高 **1080p / 2K @ 60fps、4–60 Mbps**。
-  - **实时热更新（`/api/update`）**：推流期间在网页修改画质档位、帧率、码率上限、视频编码或开关声音，原地生效，无需重新选窗或重连房间（开关声音时视频 0 中断）。
+  - 内嵌 662 KB 原生 C++ 采集编码核心（`tachan_capture.dll`，静态 CRT `/MT` 零运行库依赖，含静态 `libopus 1.5.2`）：
+    - **全显存零拷贝管线**：`WGC（Windows Graphics Capture）→ D3D11 VideoProcessor（VRAM 内 BGRA→NV12 + BT.709 + 硬件缩放）→ 异步 Media Foundation 硬件 MFT`；
+    - **一套引擎通吃 N/A/I 三家显卡**：自动命中 NVIDIA / AMD / Intel 硬件 MFT（**AV1 / H.265 / H.264**），无硬编时自动回落系统软编 MFT，同目录放有 `ffmpeg.exe` 时亦可无缝兜底；
+    - **0ms 无感动态改码率**：推流期间在网页改码率或触发拥塞保护升降码率时，直接调用 `ICodecAPI::SetValue(CODECAPI_AVEncCommonMeanBitRate)` 原地生效，**彻底消除重启编码器导致的 1–2 秒黑屏闪断**；
+    - **1 帧响应 RTCP PLI**：收到 LiveKit SFU 发来的 PLI / FIR 请求后，直通 `CODECAPI_AVEncVideoForceKeyFrame` 在下一帧（~3–4ms）立刻产出带 VPS/SPS/PPS 的 IDR 关键帧；
+    - 支持最高 **1080p / 2K @ 60fps、4–60 Mbps**，开关声音与切码率视频均 0 中断。
 - **OBS WHIP 桥接**：内置本地 `/whip` 入口，可直接用 OBS 推流到任意 LiveKit 房间节点。
 
 ### 2. Windows 进程级语音隔离（防语音回声）
@@ -39,7 +42,7 @@
 flowchart LR
     subgraph Host["推流端 (Windows)"]
         WebHost["浏览器网页端<br/>(选窗 / 实时调参 / 房间控制)"]
-        Native["TachanShare.exe<br/>(Go + FFmpeg GPU 硬编 + WASAPI 混音)"]
+        Native["TachanShare.exe<br/>(Go + WGC/D3D11/MFT 零拷贝硬编 + WASAPI/Opus)"]
         OBS["OBS Studio (可选)<br/>WHIP 推流"]
         WebHost -- "localhost:17885<br/>/api/sources, /api/start, /api/update" --> Native
         OBS -- "POST /whip" --> Native
@@ -76,13 +79,21 @@ flowchart LR
 
 ```text
 .
-├── client/                              # Windows 64 位原生推流器 (纯 Go, CGO_ENABLED=0)
+├── client/                              # Windows 64 位原生推流器 (纯 Go 零 CGO + 内嵌 C++ 零拷贝核心)
 │   ├── go.mod / go.sum
-│   ├── main.go                          # 推流主流程、锁相时钟、Pacer、双向拥塞控制、热更新 API
-│   ├── audio_windows.go                 # WASAPI 进程级捕获 + 语音排除多应用混音器
+│   ├── main.go                          # 推流主流程、锁相时钟、Pacer、双向拥塞控制、0ms 调码率与 PLI 直通
+│   ├── native_capture_windows.go        # 零 CGO 动态加载 tachan_capture.dll 与嵌入式 Opus 写入器
+│   ├── embed_dll_windows.go             # `-tags embed_native_dll` 单文件内嵌 DLL 入口
+│   ├── embed_dll_stub_windows.go        # 无 Windows SDK 交叉编译时的回退空实现
+│   ├── audio_windows.go                 # WASAPI 进程级捕获 + 语音排除多应用混音器 (优先内置 libopus)
 │   ├── sources_windows.go               # 显示器 / 窗口枚举与缩略图抓取
 │   ├── whip_bridge.go                   # 本地 OBS WHIP -> LiveKit 桥接
-│   └── win_windows.go                   # 高精度定时器、进程优先级、托盘图标、协议注册
+│   ├── win_windows.go                   # 高精度定时器、进程优先级、托盘图标、协议注册
+│   └── native/                          # 类 Discord 全显存零拷贝采集编码核心 (C++20 / MSVC /MT)
+│       ├── tachan_capture.h             # 极简 C ABI (Start / Stop / SetBitrate / ForceIDR / ReadPacket / Opus)
+│       ├── tachan_capture.cpp           # WGC -> D3D11 NV12 -> 异步 Media Foundation MFT + 静态 libopus
+│       ├── test_capture.cpp             # 本机 GPU 实时基准测试 (60fps / 0ms 改码率 / ForceIDR 延迟)
+│       └── build.cmd                    # 自动探测 VS/CMake、拉取校验 libopus 1.5.2 并一键编译 DLL
 ├── web/
 │   ├── server.py                        # 无状态 Token 签发 & 多节点房间自动定位 API
 │   ├── config.example.json              # 多节点配置模板（复制为 config.json 后填写）
@@ -209,17 +220,30 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ## 编译与打包 Windows 原生客户端
 
-客户端为纯 Go 实现（零 CGO 依赖），可在 **Linux / macOS / Windows** 上直接交叉编译（需 Go 1.24+）：
+### 方式 A：单文件零 FFmpeg 版（推荐，约 8.5 MB ZIP，需 Windows + MSVC + Windows SDK + Go 1.24+）
+
+```cmd
+:: 1. 编译原生 WGC + D3D11 + Media Foundation MFT + 静态 libopus 1.5.2 核心 DLL
+::    （自动通过 vswhere 定位 VS/CMake，自动下载校验 libopus 源码并复制到 client\tachan_capture.dll）
+client\native\build.cmd
+
+:: 2. 编译单文件 TachanShare.exe（自动内嵌 DLL）并打包 dist\TachanShare-Win64.zip
+bash ./scripts/build-client.sh
+```
+
+> 也可以直接推送 `v*` Tag 或查看 GitHub Actions `Build Zero-FFmpeg Windows Client` 工作流，CI 会自动在 `windows-latest` 上编译出单文件 `TachanShare-Win64.zip` 与 `SHA256SUMS.txt`。
+
+### 方式 B：Linux / macOS 纯 Go 交叉编译（回退模式）
+
+无 Windows SDK 时仍可直接交叉编译 `TachanShare.exe`（运行时自动加载同目录 `tachan_capture.dll`，未找到则回落 `ffmpeg.exe`）：
 
 ```bash
 # 仅编译 TachanShare.exe（输出到 dist/TachanShare.exe）
 ./scripts/build-client.sh
 
-# 同时打包便携绿色版 dist/TachanShare-Win64.zip（需准备支持 gfxcapture 与硬件编码的 Windows ffmpeg.exe）
+# 如需附带 FFmpeg 打包（备选）
 FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 ```
-
-> **FFmpeg 要求**：请使用较新的 Windows 64 位 FFmpeg 构建（如 BtbN / gyan.dev 8.x+ release），确保内置 `gfxcapture` 滤镜及 `av1_nvenc / hevc_nvenc / h264_nvenc / amf / qsv`。
 
 将打包好的 `dist/TachanShare-Win64.zip` 放到主入口服务器的 `/opt/livekit/web/static/downloads/TachanShare-Win64.zip`，网页端点击「⚡ 极速」未检测到本地客户端时即可直接提供一键下载。
 
@@ -227,7 +251,7 @@ FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 
 ## 客户端使用说明（给团队成员）
 
-1. 下载并**完整解压** `TachanShare-Win64.zip` 到固定目录（如 `D:\TachanShare`），保持 `TachanShare.exe` 与 `ffmpeg.exe` 同目录。
+1. 下载并**解压** `TachanShare-Win64.zip` 到固定目录（如 `D:\TachanShare`）；单文件版内置 GPU 零拷贝引擎与 Opus 编码器，无需安装 FFmpeg 或 VC++ 运行库。
 2. 双击运行一次 `TachanShare.exe` 完成协议注册（免管理员权限；或在命令行执行 `TachanShare.exe -register-only`）。
 3. 浏览器打开你的共享站点进入房间 → 打开「⚡ 极速」→ 点击「开始共享屏幕」（首次弹窗勾选「始终允许打开 TachanShare」）。
 4. **OBS WHIP 推流**：保持 `TachanShare.exe` 运行，点击网页右上角「⚙ 高级 → 复制 OBS WHIP 服务器地址」，在 OBS 推流设置中选择服务 `WHIP`，粘贴服务器地址，Bearer 令牌填房间密码。
@@ -254,8 +278,9 @@ FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 | 项目 | 协议 | 用途 |
 |---|---|---|
 | [LiveKit](https://github.com/livekit/livekit)（`livekit-server`、`server-sdk-go/v2`、`client-sdk-js`、`mediatransportutil`） | Apache-2.0 | WebRTC SFU 媒体转发、房间与信令协议、Go 推流 SDK、浏览器播放 SDK 与 Pacer 基础组件 |
-| [Pion WebRTC](https://github.com/pion/webrtc)（`webrtc/v4`、`interceptor`、`rtcp`） | MIT | Go 端 WebRTC 传输、RTCP NACK/PLI/RR 拥塞拦截、IVF/H.264/H.265/Ogg 媒体读取及本地 WHIP 服务端 |
-| [FFmpeg](https://ffmpeg.org/) | LGPL / GPL | Windows `gfxcapture` / `ddagrab` GPU 采集、NVENC / AMF / QSV / libx264 编码与 Opus 音频编码（运行时外部调用，不随本源码仓分发） |
+| [Pion WebRTC](https://github.com/pion/webrtc)（`webrtc/v4`、`interceptor`、`rtcp`） | MIT | Go 端 WebRTC 传输、RTCP NACK/PLI/RR 拥塞拦截、媒体读取及本地 WHIP 服务端 |
+| [Opus (libopus)](https://opus-codec.org/) | BSD-3-Clause | 静态编入 `tachan_capture.dll` 的实时 48kHz 立体声 Opus 音频编码器（128kbps CBR + In-Band FEC），消除音频 FFmpeg 依赖 |
+| [FFmpeg](https://ffmpeg.org/) | LGPL / GPL | 可选回退编码器（仅在原生 `tachan_capture.dll` 不可用时按需调用，不随本源码仓或默认单文件包分发） |
 | [golang.org/x/sys/windows](https://pkg.go.dev/golang.org/x/sys/windows) | BSD-3-Clause | 纯 Go（零 CGO）调用 Win32 窗口枚举、高精度定时器、托盘与 COM / WASAPI 接口 |
 | [Nginx](https://nginx.org/) | 2-clause BSD | 主入口与扩展中转节点的 HTTPS / WSS 反向代理 |
 | [OBS Studio](https://obsproject.com/) | GPL-2.0 | 可选外部推流客户端，通过内置 WHIP 桥接直推 LiveKit 房间 |
@@ -264,8 +289,9 @@ FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 
 ## 思路参考（Design References）
 
-- **Windows 进程级音频隔离与混音**：参考 Microsoft 官方 [ApplicationLoopback](https://github.com/microsoft/windows-classic-samples/tree/main/Samples/ApplicationLoopback) 示例（Windows 10 2004+ `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`）以及 [bozbez/win-capture-audio](https://github.com/bozbez/win-capture-audio) / Discord 应用音频隔离的进程排除思路；本项目以纯 Go 零 CGO 直接调用 COM vtable，实现单窗精准采音与全屏多应用 48kHz 实时混音（自动排除常见语音软件进程）。
-- **低延迟 GPU 采集与编码调优**：参考 OBS Studio 与 [Sunshine](https://github.com/LizardByte/Sunshine) 在 Windows 下的低延迟串流实践，使用基于 `Windows.Graphics.Capture` 的 `gfxcapture` 滤镜配合 NVENC ULL + 紧凑 VBV（`-ldkfs`），并关闭易与 DX12 游戏/引擎争抢计算队列的 Spatial AQ。
+- **类 Discord 全显存零拷贝管线（`WGC → D3D11 NV12 → Media Foundation MFT`）**：参考 [mmozeiko/wcap](https://github.com/mmozeiko/wcap)（Unlicense）的极简 WGC + D3D11 + Media Foundation 架构，以及 [niposch/SecondScrn](https://github.com/niposch/SecondScrn) / Chromium `MediaFoundationVideoEncodeAccelerator` 的异步 MFT 驱动实践；通过 `ICodecAPI` 实现 0ms 动态改码率（`CODECAPI_AVEncCommonMeanBitRate`）与 1 帧响应 RTCP PLI（`CODECAPI_AVEncVideoForceKeyFrame`），并以 662 KB 独立 C++ DLL 供纯 Go 零 CGO 调用。
+- **Windows 进程级音频隔离与混音**：参考 Microsoft 官方 [ApplicationLoopback](https://github.com/microsoft/windows-classic-samples/tree/main/Samples/ApplicationLoopback) 示例（Windows 10 2004+ `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`）以及 [bozbez/win-capture-audio](https://github.com/bozbez/win-capture-audio) / Discord 应用音频隔离的进程排除思路；本项目以纯 Go 零 CGO 直接调用 COM vtable，实现单窗精准采音与全屏多应用 48kHz 实时混音（自动排除常见语音软件进程），并直接交由内嵌 `libopus` 编码发送。
+- **低延迟编码与 FFmpeg 回退调优**：参考 OBS Studio 与 [Sunshine](https://github.com/LizardByte/Sunshine) 在 Windows 下的低延迟串流实践，保留基于 `gfxcapture` + NVENC ULL / AMF / QSV 的回退链路。
 - **OBS WHIP 接入标准**：遵循 [RFC 9725 (WHIP)](https://datatracker.ietf.org/doc/html/rfc9725) 协议规范，在本地客户端内置轻量 WHIP 桥接并转发 RTCP PLI 关键帧请求。
 - **跨境高码率抗卡顿与闭环拥塞控制**：借鉴 WebRTC LeakyBucket Pacing、动态 `jitterBufferTarget` / `playoutDelayHint` 与 RTCP 拥塞反馈思路；针对 SFU 架构中「推流端感知不到观众下行丢包」的盲区，补充了观众侧 DataChannel 定向 `rx-cong` 反馈、自动阶梯降码率与拥塞态动态短 GOP。
 

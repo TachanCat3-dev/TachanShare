@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Verify Web & Build Windows Client
+  verify-web-and-cross:
+    name: Verify Web & Linux Cross-Compile (Fallback)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -54,27 +54,57 @@ jobs:
           print("Web syntax & config validation passed.")
           PY
 
-      - name: Cross-compile TachanShare.exe (windows/amd64)
+      - name: Verify Linux cross-compile without embedded DLL (fallback build)
         env:
           GOTOOLCHAIN: auto
         run: |
           chmod +x scripts/build-client.sh
           ./scripts/build-client.sh
-          cd dist && sha256sum TachanShare.exe > SHA256SUMS.txt
+
+  build-windows:
+    name: Build Zero-FFmpeg Windows Client (MSVC + Embedded DLL)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: client/go.mod
+          cache-dependency-path: client/go.sum
+
+      - name: Build native WGC+D3D11+MFT+libopus DLL
+        shell: cmd
+        run: client\native\build.cmd
+
+      - name: Build single-file TachanShare.exe & TachanShare-Win64.zip
+        shell: bash
+        env:
+          GOTOOLCHAIN: auto
+          PYTHONUTF8: "1"
+        run: |
+          chmod +x scripts/build-client.sh
+          ./scripts/build-client.sh
+          cp client/native/tachan_capture.dll dist/tachan_capture.dll
+          cd dist
+          sha256sum TachanShare-Win64.zip TachanShare.exe tachan_capture.dll > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Upload Windows client artifact
+      - name: Upload Windows client artifacts
         uses: actions/upload-artifact@v4
         with:
           name: TachanShare-windows-amd64
           path: |
+            dist/TachanShare-Win64.zip
             dist/TachanShare.exe
+            dist/tachan_capture.dll
             dist/SHA256SUMS.txt
           retention-days: 14
 
   release:
     name: Publish GitHub Release
-    needs: verify
+    needs: [verify-web-and-cross, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -91,5 +121,7 @@ jobs:
         with:
           generate_release_notes: true
           files: |
+            dist/TachanShare-Win64.zip
             dist/TachanShare.exe
+            dist/tachan_capture.dll
             dist/SHA256SUMS.txt

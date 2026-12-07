@@ -1820,9 +1820,6 @@ func startDesktopAudio(ctx context.Context, room *lksdk.Room, ffmpegPath string,
 	if room == nil || room.LocalParticipant == nil {
 		return nil, fmt.Errorf("livekit room is not connected")
 	}
-	if ffmpegPath == "" {
-		return nil, fmt.Errorf("ffmpeg path is empty")
-	}
 
 	audioCtx, cancel := context.WithCancel(ctx)
 	readyCh := make(chan wasapiInitResult, 1)
@@ -1863,6 +1860,40 @@ func startDesktopAudio(ctx context.Context, room *lksdk.Room, ffmpegPath string,
 		cancel()
 		wg.Wait()
 		return nil, fmt.Errorf("publish screen_audio track failed: %w", err)
+	}
+
+	// Prefer embedded libopus in tachan_capture.dll (zero ffmpeg.exe dependency, 0ms pipe overhead)
+	if opusW, oerr := newNativeOpusAudioWriter(initRes.format, audioTrack); oerr == nil {
+		log.Printf("[audio] using embedded libopus (zero-FFmpeg, %dHz %dch %s -> 48kHz stereo 128kbps CBR + FEC)",
+			initRes.format.sampleRate, initRes.format.channels, initRes.format.ffmpegFmt)
+		writerCh <- opusW
+
+		var stopOnce sync.Once
+		stopped := make(chan struct{})
+		stopFn := func() {
+			stopOnce.Do(func() {
+				defer close(stopped)
+				cancel()
+				_ = opusW.Close()
+				wg.Wait()
+				_ = room.LocalParticipant.UnpublishTrack(pub.SID())
+			})
+			<-stopped
+		}
+		go func() {
+			<-audioCtx.Done()
+			stopFn()
+		}()
+		return stopFn, nil
+	} else {
+		log.Printf("[audio] embedded libopus unavailable (%v), falling back to FFmpeg", oerr)
+	}
+
+	if ffmpegPath == "" {
+		_ = room.LocalParticipant.UnpublishTrack(pub.SID())
+		cancel()
+		wg.Wait()
+		return nil, fmt.Errorf("embedded libopus unavailable and ffmpeg path is empty")
 	}
 
 	args := buildAudioFFmpegArgs(initRes.format)

@@ -736,6 +736,32 @@ type rtcpCongestionMonitor struct {
 	nackPkts    int64
 	pliCount    int64
 	maxFracLost uint32
+	pliMu       sync.Mutex
+	onPLI       func()
+	lastPLINs   int64
+}
+
+func (m *rtcpCongestionMonitor) setOnPLI(fn func()) {
+	m.pliMu.Lock()
+	m.onPLI = fn
+	m.pliMu.Unlock()
+}
+
+func (m *rtcpCongestionMonitor) triggerPLI() {
+	now := time.Now().UnixNano()
+	prev := atomic.LoadInt64(&m.lastPLINs)
+	if now-prev < int64(250*time.Millisecond) {
+		return
+	}
+	if !atomic.CompareAndSwapInt64(&m.lastPLINs, prev, now) {
+		return
+	}
+	m.pliMu.Lock()
+	fn := m.onPLI
+	m.pliMu.Unlock()
+	if fn != nil {
+		go fn()
+	}
 }
 
 func (m *rtcpCongestionMonitor) recordLoss(frac uint8) {
@@ -780,6 +806,7 @@ func (ci *rtcpCongestionInterceptor) BindRTCPReader(reader interceptor.RTCPReade
 						}
 					case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
 						atomic.AddInt64(&ci.mon.pliCount, 1)
+						ci.mon.triggerPLI()
 					case *rtcp.ReceiverReport:
 						for _, rep := range p.Reports {
 							ci.mon.recordLoss(rep.FractionLost)
@@ -963,9 +990,12 @@ func streamH264(ctx context.Context, r io.Reader, track *lksdk.LocalTrack, pll *
 }
 
 func videoConfigEqual(a, b ShareConfig) bool {
+	return videoConfigEqualExceptBitrate(a, b) && a.Mbps == b.Mbps
+}
+
+func videoConfigEqualExceptBitrate(a, b ShareConfig) bool {
 	return strings.EqualFold(strings.TrimSpace(a.Res), strings.TrimSpace(b.Res)) &&
 		a.FPS == b.FPS &&
-		a.Mbps == b.Mbps &&
 		strings.EqualFold(strings.TrimSpace(a.Codec), strings.TrimSpace(b.Codec)) &&
 		strings.EqualFold(strings.TrimSpace(a.TargetType), strings.TrimSpace(b.TargetType)) &&
 		a.Monitor == b.Monitor &&
@@ -1101,6 +1131,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		ffCancel       context.CancelFunc
 		ffCmd          *exec.Cmd
 		ffDone         chan error
+		activeNative   *nativeCaptureSession
 		curWidth       int
 		curHeight      int
 		curCodec       string
@@ -1113,9 +1144,14 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	)
 
 	stopVideo := func() {
+		congMon.setOnPLI(nil)
 		if ffCancel != nil {
 			ffCancel()
 			ffCancel = nil
+		}
+		if activeNative != nil {
+			activeNative.Close()
+			activeNative = nil
 		}
 		if ffCmd != nil && ffCmd.Process != nil {
 			_ = ffCmd.Process.Kill()
@@ -1169,21 +1205,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		}
 	}
 
-	startVideo := func(vcfg ShareConfig, gopMs int, limNote string) error {
-		stopVideo()
-
-		ffArgs, width, height, codec, encLabel, encDiag, targetLabel := buildFFmpegArgs(vcfg, ffmpegPath, gopMs)
-		targetType := strings.ToLower(strings.TrimSpace(vcfg.TargetType))
-		if targetType == "" {
-			if parseUint64Str(vcfg.HWND) > 0 {
-				targetType = "window"
-			} else {
-				targetType = "monitor"
-			}
-		}
-
-		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(vcfg.Mbps))
-
+	ensurePublishedTrack := func(codec string, width, height, fps int) error {
 		if track == nil || publishedCodec != codec {
 			if pub != nil {
 				_ = room.LocalParticipant.UnpublishTrack(pub.SID())
@@ -1217,9 +1239,203 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			track = t
 			pub = p
 			publishedCodec = codec
-			pll = newRTPPllClock(vcfg.FPS)
+			pll = newRTPPllClock(fps)
 		} else {
-			pll.setFPS(vcfg.FPS)
+			pll.setFPS(fps)
+		}
+		return nil
+	}
+
+	applyLiveBitrateOnly := func(nextMbps int, limNote string) bool {
+		if activeNative == nil {
+			return false
+		}
+		if err := activeNative.SetBitrate(int32(nextMbps * 1000)); err != nil {
+			log.Printf("[native-dll] SetBitrate(%dM) failed: %v", nextMbps, err)
+			return false
+		}
+		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(nextMbps))
+		state.mu.Lock()
+		state.mbps = nextMbps
+		state.lim = limNote
+		state.activeCfg.Mbps = nextMbps
+		state.mu.Unlock()
+		log.Printf("[native-dll] 0ms live bitrate -> %d Mbps (zero restart, lim=%q)", nextMbps, limNote)
+		return true
+	}
+
+	startVideo := func(vcfg ShareConfig, gopMs int, limNote string) error {
+		stopVideo()
+
+		pacerFactory.SetVideoBitrate(calcVideoPacerBitrate(vcfg.Mbps))
+
+		// Prefer embedded zero-copy WGC -> D3D11 NV12 -> Media Foundation MFT DLL (Discord-style)
+		capMode := strings.ToLower(strings.TrimSpace(vcfg.Capture))
+		if capMode != "ffmpeg" && capMode != "ddagrab" {
+			tType, tHandle, tTypeStr, tLabel := resolveNativeTarget(vcfg)
+			maxW, maxH := resolveNativeMaxDims(vcfg.Res)
+			gopSec := int32((gopMs + 999) / 1000)
+			if gopSec < 1 {
+				gopSec = 2
+			}
+			var (
+				sess         *nativeCaptureSession
+				chosenCodec  string
+				lastStartErr error
+			)
+			for _, candCodec := range chooseNativeCodecOrder(vcfg.Codec) {
+				ncfg := tcConfig{
+					TargetType:    tType,
+					TargetHandle:  tHandle,
+					Width:         maxW,
+					Height:        maxH,
+					FPS:           int32(vcfg.FPS),
+					BitrateKbps:   int32(vcfg.Mbps * 1000),
+					Codec:         codecStringToTC(candCodec),
+					GopSec:        gopSec,
+					CaptureCursor: 1,
+					HideBorder:    1,
+				}
+				s, serr := startNativeCapture(ncfg)
+				if serr == nil {
+					sess = s
+					chosenCodec = candCodec
+					break
+				}
+				lastStartErr = serr
+				log.Printf("[native-dll] codec=%s init failed: %v", candCodec, serr)
+			}
+
+			if sess != nil {
+				sinfo, _ := sess.Info()
+				width := sinfo.Width
+				height := sinfo.Height
+				if width <= 0 {
+					width = int(maxW)
+					if width <= 0 {
+						width = 1920
+					}
+				}
+				if height <= 0 {
+					height = int(maxH)
+					if height <= 0 {
+						height = 1080
+					}
+				}
+				if err := ensurePublishedTrack(chosenCodec, width, height, vcfg.FPS); err != nil {
+					sess.Close()
+					return err
+				}
+
+				natCtx, cancel := context.WithCancel(ctx)
+				doneCh := make(chan error, 1)
+				localTrack := track
+				localPLL := pll
+				localSess := sess
+
+				// Instant 1-frame IDR response to RTCP PLI/FIR from LiveKit SFU
+				congMon.setOnPLI(func() {
+					if err := localSess.ForceIDR(); err == nil {
+						log.Printf("[native-dll] RTCP PLI -> instant ForceIDR triggered")
+					}
+				})
+
+				go func() {
+					buf := make([]byte, 4*1024*1024)
+					for {
+						if natCtx.Err() != nil {
+							doneCh <- nil
+							return
+						}
+						n, info, _ := localSess.ReadPacket(buf, 100)
+						if n == tcReadTimeout {
+							continue
+						}
+						if n == tcReadTooBig && info.Size > 0 {
+							buf = make([]byte, info.Size+65536)
+							continue
+						}
+						if n == tcReadClosed {
+							doneCh <- nil
+							return
+						}
+						if n < 0 {
+							doneCh <- fmt.Errorf("native capture read error (%d)", n)
+							return
+						}
+						pkt := make([]byte, n)
+						copy(pkt, buf[:n])
+						atomic.AddInt64(&frames, 1)
+						atomic.AddInt64(&nbytes, int64(n))
+						if err := localTrack.WriteSample(media.Sample{
+							Data:            pkt,
+							PacketTimestamp: localPLL.next(time.Now()),
+							Duration:        time.Millisecond,
+						}, nil); err != nil {
+							doneCh <- err
+							return
+						}
+					}
+				}()
+
+				encName := sinfo.Encoder
+				if encName == "" {
+					encName = "Media Foundation MFT"
+				}
+				encLabel := fmt.Sprintf("WGC→%s", encName)
+				encDiag := "wgc-mft-hw"
+				if !sinfo.Hardware {
+					encDiag = "wgc-mft-sw"
+				}
+				log.Printf("[native-dll] started %dx%d@%dfps %s %dMbps (%s, hw=%v, async=%v, zero-FFmpeg)",
+					width, height, vcfg.FPS, strings.ToUpper(chosenCodec), vcfg.Mbps, encName, sinfo.Hardware, sinfo.AsyncMft)
+
+				ffCancel = cancel
+				activeNative = sess
+				ffDone = doneCh
+				curWidth = width
+				curHeight = height
+				curCodec = chosenCodec
+				curEncLabel = encLabel
+				curEncDiag = encDiag
+
+				resStr := fmt.Sprintf("%dx%d@%dfps", width, height, vcfg.FPS)
+				state.mu.Lock()
+				state.codec = strings.ToUpper(chosenCodec)
+				state.encoder = encLabel
+				state.res = resStr
+				state.mbps = vcfg.Mbps
+				state.lim = limNote
+				state.targetType = tTypeStr
+				state.targetLabel = tLabel
+				state.activeCfg = vcfg
+				state.status = fmt.Sprintf("极速直编中 · %s · %s · %s", tr.NodeShort, resStr, encLabel)
+				tray := state.tray
+				state.mu.Unlock()
+				if tray != nil {
+					tray.updateTooltip(fmt.Sprintf("TachanShare 推流中 (%s · %s)", tr.Room, tr.NodeShort))
+				}
+				return nil
+			}
+			log.Printf("[native-dll] unavailable (%v), falling back to FFmpeg", lastStartErr)
+		}
+
+		if ffmpegPath == "" {
+			return fmt.Errorf("内置硬件采集引擎启动失败且未找到 ffmpeg.exe")
+		}
+
+		ffArgs, width, height, codec, encLabel, encDiag, targetLabel := buildFFmpegArgs(vcfg, ffmpegPath, gopMs)
+		targetType := strings.ToLower(strings.TrimSpace(vcfg.TargetType))
+		if targetType == "" {
+			if parseUint64Str(vcfg.HWND) > 0 {
+				targetType = "window"
+			} else {
+				targetType = "monitor"
+			}
+		}
+
+		if err := ensurePublishedTrack(codec, width, height, vcfg.FPS); err != nil {
+			return err
 		}
 
 		ffCtx, cancel := context.WithCancel(ctx)
@@ -1356,6 +1572,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			syncAudio(merged.Audio, parseUint64Str(merged.HWND))
 
 			userChangedVideo := !videoConfigEqual(curCfg, merged) || merged.Mbps != userTargetMbps
+			onlyBitrateChanged := activeNative != nil && videoConfigEqualExceptBitrate(curCfg, merged)
 			curCfg = merged
 			if userChangedVideo {
 				userTargetMbps = merged.Mbps
@@ -1368,10 +1585,14 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				cooldownUntil = time.Now().Add(6 * time.Second)
 				congMon.snapshotAndReset()
 				rxMon.snapshotAndReset()
-				log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
-					curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
-				if err := startVideo(curCfg, gopMs, ""); err != nil {
-					return err
+				if onlyBitrateChanged && applyLiveBitrateOnly(curCfg.Mbps, "") {
+					// 0ms seamless bitrate reconfiguration without restarting capture/encoder
+				} else {
+					log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
+						curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
+					if err := startVideo(curCfg, gopMs, ""); err != nil {
+						return err
+					}
 				}
 			} else {
 				state.mu.Lock()
@@ -1442,12 +1663,14 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 							nextGopMs = 1000
 						}
 
-						if nextMbps != effectiveMbps || nextGopMs != gopMs {
+						if nextMbps != effectiveMbps || (activeNative == nil && nextGopMs != gopMs) {
 							log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> step-down %dM->%dM gop=%dms->%dms",
 								lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
 								effectiveMbps, nextMbps, gopMs, nextGopMs)
 							effectiveMbps = nextMbps
-							gopMs = nextGopMs
+							if activeNative == nil {
+								gopMs = nextGopMs
+							}
 							if effectiveMbps < userTargetMbps {
 								limText = fmt.Sprintf("拥塞保护→%dM", effectiveMbps)
 							} else {
@@ -1457,10 +1680,12 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 							quietStreak = 0
 							cleanStreak = 0
 							cooldownUntil = now.Add(8 * time.Second)
-							adjCfg := curCfg
-							adjCfg.Mbps = effectiveMbps
-							if err := startVideo(adjCfg, gopMs, limText); err != nil {
-								return err
+							if !applyLiveBitrateOnly(effectiveMbps, limText) {
+								adjCfg := curCfg
+								adjCfg.Mbps = effectiveMbps
+								if err := startVideo(adjCfg, gopMs, limText); err != nil {
+									return err
+								}
 							}
 						}
 					}
@@ -1495,7 +1720,9 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 							log.Printf("[congestion] link clean 30s -> probing up %dM->%dM gop=%dms->%dms (target=%dM)",
 								effectiveMbps, nextMbps, gopMs, nextGopMs, userTargetMbps)
 							effectiveMbps = nextMbps
-							gopMs = nextGopMs
+							if activeNative == nil {
+								gopMs = nextGopMs
+							}
 							if effectiveMbps >= userTargetMbps && gopMs >= 2000 {
 								limText = ""
 							} else {
@@ -1503,10 +1730,12 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 							}
 							cleanStreak = 0
 							cooldownUntil = now.Add(10 * time.Second)
-							adjCfg := curCfg
-							adjCfg.Mbps = effectiveMbps
-							if err := startVideo(adjCfg, gopMs, limText); err != nil {
-								return err
+							if !applyLiveBitrateOnly(effectiveMbps, limText) {
+								adjCfg := curCfg
+								adjCfg.Mbps = effectiveMbps
+								if err := startVideo(adjCfg, gopMs, limText); err != nil {
+									return err
+								}
 							}
 						}
 					}

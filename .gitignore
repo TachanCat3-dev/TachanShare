@@ -1,9 +1,14 @@
 # Compiled binaries & release archives
 *.exe
 *.dll
+*.obj
+*.lib
+*.exp
+*.pdb
 *.zip
 *.tar.gz
 dist/
+client/native/third_party/
 
 # Secrets & local runtime configs (NEVER commit)
 web/config.json
