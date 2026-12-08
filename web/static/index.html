@@ -1389,7 +1389,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261208-v27-discord";
+      const PAGE_UI_VERSION = "20261208-v28-discord";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -1669,9 +1669,10 @@
         const is1080p60 = key === "1080p60" || !PRESETS[key];
         let autoDesired = base.bitrate;
         if (is1080p60) {
-          if (cap >= 50_000_000) autoDesired = 14_000_000;      // US 200M / UK 500M evening-safe default
-          else if (cap >= 18_000_000) autoDesired = 12_000_000; // KR 30M
-          else autoDesired = Math.min(8_000_000, cap);          // US 30M / low-cap
+          if (currentNode === "uk") autoDesired = Math.min(10_000_000, cap); // UK ~240ms RTT evening-peak sweet spot
+          else if (cap >= 50_000_000) autoDesired = 12_000_000;              // US 200M
+          else if (cap >= 18_000_000) autoDesired = 12_000_000;              // KR 30M
+          else autoDesired = Math.min(8_000_000, cap);                       // US 30M / low-cap
         } else {
           if (cap >= 50_000_000) autoDesired = 8_000_000;
           else if (cap >= 18_000_000) autoDesired = 6_000_000;

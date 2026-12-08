@@ -812,11 +812,11 @@ func calcVideoPacerBitrateKbps(kbps int) int {
 	}
 	// Tight Discord-style pacing spreads frame packets across the full frame interval (16.67ms @ 60fps),
 	// preventing cross-ocean UDP micro-bursts and ECMP reordering while keeping headroom for keyframes.
-	mult := 1.25
-	extra := 800_000
+	mult := 1.14
+	extra := 500_000
 	if kbps > 15000 {
-		mult = 1.12
-		extra = 1_000_000
+		mult = 1.10
+		extra = 600_000
 	}
 	pb := int(float64(kbps)*1000.0*mult) + extra
 	if pb < 2_500_000 {
@@ -1931,7 +1931,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	rxCapKbps := userTargetKbps
 	appliedKbps := slowStartKbps
 	effectiveMbps := curCfg.Mbps
-	gopMs := 6000
+	gopMs := 10000
 	limText := ""
 	if appliedKbps < userTargetKbps {
 		limText = fmt.Sprintf("慢启动→%s", formatBitrateTag(appliedKbps))
@@ -2125,7 +2125,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				userTargetKbps = merged.Mbps * 1000
 				rxCapKbps = userTargetKbps
 				effectiveMbps = merged.Mbps
-				gopMs = 6000
+				gopMs = 10000
 				limText = ""
 				congStreak = 0
 				quietStreak = 0
@@ -2221,10 +2221,10 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			if lossPct >= 4.0 || recentUpLossPct >= 3.5 || recentUpNackPct >= 6.0 {
 				fecCtrl.setRatio(8, 2)
 				fecHoldUntil = now.Add(30 * time.Second)
-			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 || rxFreezes >= 2 || rxMaxLoss >= 4.0 {
+			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 {
 				fecCtrl.setRatio(10, 2)
 				fecHoldUntil = now.Add(35 * time.Second)
-			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 || rxFreezes >= 1 || rxMaxLoss >= 1.5 || pliCount >= 2 {
+			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 {
 				fecCtrl.setRatio(10, 1)
 				fecHoldUntil = now.Add(45 * time.Second)
 			} else if now.After(fecHoldUntil) {
