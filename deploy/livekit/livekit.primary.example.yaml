@@ -8,9 +8,11 @@ rtc:
   node_ip: YOUR_PUBLIC_IPV4
   use_external_ip: false
   enable_loopback_candidate: false
-  # 4000 packets buffers >1.5s at 20 Mbps; raise to 6000 for 50-60 Mbps relay nodes
-  packet_buffer_size_video: 4000
-  packet_buffer_size_audio: 400
+  # 6000 packets absorbs >1.1s at high bitrates across high-RTT cross-ocean links
+  packet_buffer_size_video: 6000
+  packet_buffer_size_audio: 1000
+  flexfec:
+    upstream_enabled: true
   pli_throttle:
     low_quality: 500ms
     mid_quality: 500ms

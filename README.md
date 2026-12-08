@@ -17,7 +17,9 @@
     - **一套引擎通吃 N/A/I 三家显卡**：自动命中 NVIDIA / AMD / Intel 硬件 MFT（**AV1 / H.265 / H.264**），无硬编时自动回落系统软编 MFT，同目录放有 `ffmpeg.exe` 时亦可无缝兜底；
     - **0ms 无感动态改码率**：推流期间在网页改码率或触发拥塞保护升降码率时，直接调用 `ICodecAPI::SetValue(CODECAPI_AVEncCommonMeanBitRate)` 原地生效，**彻底消除重启编码器导致的 1–2 秒黑屏闪断**；
     - **1 帧响应 RTCP PLI**：收到 LiveKit SFU 发来的 PLI / FIR 请求后，直通 `CODECAPI_AVEncVideoForceKeyFrame` 在下一帧（~3–4ms）立刻产出带 VPS/SPS/PPS 的 IDR 关键帧；
-    - 支持最高 **1080p / 2K @ 60fps、4–60 Mbps**，开关声音与切码率视频均 0 中断。
+    - **AV1 → H.264 自动回退**：原生编码首选 AV1，当设备无 AV1 硬编时直接回退高兼容性 H.264（跳过 H.265，避免部分浏览器无法硬解），同时支持最高 **1080p / 2K @ 60fps、4–60 Mbps**，开关声音与切码率视频均 0 中断。
+  - **多人同看网格与接收端默认静音保护**：网页端支持多人同时共享同屏网格/主视图切换，且新加入观众及所有远端音轨默认静音并保持独立音量记忆。
+  - **在线一键自更新**：控制面提供 `/api/client-version` 实时校验客户端 SHA-256，网页端可一键下载新版并原子替换重启（`TachanShare.exe.old` 平滑切换）。
 - **OBS WHIP 桥接**：内置本地 `/whip` 入口，可直接用 OBS 推流到任意 LiveKit 房间节点。
 
 ### 2. Windows 进程级语音隔离（防语音回声）
@@ -30,8 +32,9 @@
 - **上行 + 下行双向拥塞保护**：
   - 上行监听 SFU 回传的 RTCP `NACK` / `ReceiverReport` / `PLI`；
   - 下行由网页观众端检测丢包/冻结/高频重传，经 DataChannel 定向发送 `rx-cong` 反馈；
-  - 持续拥塞时自动阶梯降码率（最低 `4 Mbps`）并动态收紧 GOP（`2s → 1s → 0.5s`）加速断帧恢复；链路连续平稳 30 秒后再缓慢升回目标码率。
-- **观众端按 RTT 分级平滑缓冲**：动态调节 `jitterBufferTarget` 与 `playoutDelayHint`（音画同步），角标悬停可实时查看 `缓冲 / 抖动 / 重传 / 冻结 / RTT`。
+  - 持续拥塞时自动阶梯降码率（最低 `4 Mbps`）、按低上限节点观众数动态封顶码率、保留 **5 分钟拥塞上限记忆**防来回抖动，并以原生 6s 长 GOP 搭配 PLI 瞬时 IDR 提升画质稳定性。
+- **动态 FlexFEC-03 前向纠错**：发布端协商 `video/flexfec-03`（PT `115`），开播前 6 秒按 `10%` 预热保护初始关键帧，随后按上行丢包与 NACK 在 `0%–25%` 间自适应调节，配合 LiveKit SFU `rtc.flexfec.upstream_enabled: true` 实现零 RTT 重传恢复。
+- **观众端三档防卡平滑缓冲与按 RTT 自适应**：提供 **均衡 / 平滑 / 影院** 三档抗抖缓冲（0ms 实时生效，`jitterBufferTarget` 与 `playoutDelayHint` 协同音画同步），角标悬停可实时查看 `缓冲 / 抖动 / 重传 / 冻结 / RTT`。
 - **跨境 TLS 兼容**：客户端启用 `//go:debug tlsmlkem=0` 与经典曲线配置，避免 Go 1.24+ 后量子大 ClientHello 在部分网络环境下握手超时。
 
 ---
@@ -101,8 +104,8 @@ flowchart LR
 │       └── index.html                   # 单文件暗色 Web 前端（SFU/P2P + 极速模式 + 实时诊断）
 ├── deploy/
 │   ├── livekit/
-│   │   ├── livekit.primary.example.yaml # 主节点 LiveKit 配置模板 (4000 包缓冲)
-│   │   └── livekit.relay.example.yaml   # 高码率中转节点模板 (6000 包缓冲)
+│   │   ├── livekit.primary.example.yaml # 主节点 LiveKit 配置模板 (6000 包缓冲 + upstream FlexFEC)
+│   │   └── livekit.relay.example.yaml   # 高码率中转节点模板 (6000 包缓冲 + upstream FlexFEC)
 │   ├── nginx/
 │   │   ├── share-primary.conf           # 主入口 Nginx 配置（静态页 + /api/ + /rtc）
 │   │   └── share-relay.conf             # 扩展 SFU 节点 Nginx 配置（/rtc + /twirp/）
@@ -245,7 +248,7 @@ bash ./scripts/build-client.sh
 FFMPEG_BIN=/path/to/ffmpeg.exe ./scripts/build-client.sh
 ```
 
-将打包好的 `dist/TachanShare-Win64.zip` 放到主入口服务器的 `/opt/livekit/web/static/downloads/TachanShare-Win64.zip`，网页端点击「⚡ 极速」未检测到本地客户端时即可直接提供一键下载。
+将打包好的 `dist/TachanShare-Win64.zip` 与 `dist/TachanShare.exe` 放到主入口服务器的 `/opt/livekit/web/static/downloads/`（`server.py` 的 `/api/client-version` 会自动计算 `TachanShare.exe` 的 SHA-256），网页端点击「⚡ 极速」即可支持首次一键下载与后续在线一键自更新。
 
 ---
 
