@@ -2,16 +2,18 @@
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
 import secrets
+import ssl
 import threading
 import time
-import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _DEFAULT_CFG = "/opt/livekit/web/config.json"
@@ -43,6 +45,11 @@ fail_log = defaultdict(list)
 _rooms_cache_lock = threading.Lock()
 _rooms_cache = {"ts": 0.0, "data": {}}
 ROOMS_CACHE_TTL = 1.8
+
+_node_http_meta_lock = threading.Lock()
+_node_http_locks = {}
+_node_http_conns = {}
+_ssl_ctx = ssl.create_default_context()
 
 
 def b64url(data: bytes) -> str:
@@ -111,35 +118,73 @@ def _node_http_url(nid: str, info: dict) -> str:
     return ws.replace("wss://", "https://").replace("ws://", "http://").rstrip("/")
 
 
+def _get_node_http_lock(nid: str) -> threading.Lock:
+    with _node_http_meta_lock:
+        lock = _node_http_locks.get(nid)
+        if lock is None:
+            lock = threading.Lock()
+            _node_http_locks[nid] = lock
+        return lock
+
+
 def _query_one_node(nid: str, info: dict) -> dict:
-    url = f"{_node_http_url(nid, info)}/twirp/livekit.RoomService/ListRooms"
-    tok = make_admin_jwt(info["api_key"], info["api_secret"])
-    req = urllib.request.Request(
-        url,
-        data=b"{}",
-        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=1.8) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        rooms = {}
-        for r in raw.get("rooms") or []:
-            rname = r.get("name") or ""
-            if not rname:
-                continue
-            p_cnt = int(r.get("numParticipants") or r.get("num_participants") or 0)
-            pub_cnt = int(r.get("numPublishers") or r.get("num_publishers") or 0)
-            rooms[rname] = {"participants": p_cnt, "publishers": pub_cnt}
-        return {"ok": True, "rooms": rooms}
-    except Exception:
+    base = _node_http_url(nid, info)
+    u = urlparse(base)
+    host = u.hostname
+    if not host:
         return {"ok": False, "rooms": {}}
+    port = u.port or (443 if u.scheme == "https" else 80)
+    base_path = u.path.rstrip("/")
+    req_path = f"{base_path}/twirp/livekit.RoomService/ListRooms"
+    tok = make_admin_jwt(info["api_key"], info["api_secret"])
+    headers = {
+        "Authorization": f"Bearer {tok}",
+        "Content-Type": "application/json",
+        "Connection": "keep-alive",
+    }
+    lock = _get_node_http_lock(nid)
+    with lock:
+        for attempt in range(2):
+            conn = _node_http_conns.get(nid)
+            if conn is None:
+                conn = (
+                    http.client.HTTPSConnection(host, port, timeout=1.8, context=_ssl_ctx)
+                    if u.scheme == "https"
+                    else http.client.HTTPConnection(host, port, timeout=1.8)
+                )
+                _node_http_conns[nid] = conn
+            try:
+                conn.request("POST", req_path, body=b"{}", headers=headers)
+                resp = conn.getresponse()
+                body = resp.read()
+                if resp.status != 200:
+                    raise RuntimeError(f"HTTP {resp.status}")
+                raw = json.loads(body.decode("utf-8"))
+                rooms = {}
+                for r in raw.get("rooms") or []:
+                    rname = r.get("name") or ""
+                    if not rname:
+                        continue
+                    p_cnt = int(r.get("numParticipants") or r.get("num_participants") or 0)
+                    pub_cnt = int(r.get("numPublishers") or r.get("num_publishers") or 0)
+                    rooms[rname] = {"participants": p_cnt, "publishers": pub_cnt}
+                return {"ok": True, "rooms": rooms}
+            except Exception:
+                old = _node_http_conns.pop(nid, None)
+                if old is not None:
+                    try:
+                        old.close()
+                    except Exception:
+                        pass
+                if attempt == 0:
+                    continue
+                return {"ok": False, "rooms": {}}
 
 
 def query_all_nodes_rooms(force_refresh: bool = False) -> dict:
     now = time.time()
     with _rooms_cache_lock:
-        min_age = 0.4 if force_refresh else ROOMS_CACHE_TTL
+        min_age = 0.25 if force_refresh else ROOMS_CACHE_TTL
         if (now - _rooms_cache["ts"]) < min_age and _rooms_cache["data"]:
             return _rooms_cache["data"]
 

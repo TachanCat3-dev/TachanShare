@@ -217,6 +217,13 @@
       cursor: pointer; font-weight: 600; font-size: 13px; text-decoration: none;
       transition: border-radius .18s cubic-bezier(0.2, 0.8, 0.2, 1), background .18s ease, color .18s ease;
     }
+    @keyframes dcRailPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.62; }
+    }
+    .dc-rail-item.switching .dc-rail-btn {
+      animation: dcRailPulse 0.85s ease-in-out infinite;
+    }
     .dc-rail-btn:hover, .dc-rail-item.active .dc-rail-btn {
       border-radius: 16px; background: var(--dc-blurple); color: #fff;
     }
@@ -227,6 +234,7 @@
     .dc-rail-label {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       line-height: 1.1; max-width: 44px; overflow: hidden;
+      transform: translateY(-1px);
     }
     .dc-rail-city {
       font-size: 11px; font-weight: 700; letter-spacing: -0.02em;
@@ -243,11 +251,11 @@
       text-align: center;
     }
     .dc-rail-badge {
-      position: absolute; right: -2px; bottom: -2px;
-      min-width: 18px; height: 18px; padding: 0 5px;
+      position: absolute; right: -4px; bottom: -4px;
+      min-width: 16px; height: 16px; padding: 0 4px;
       border-radius: 999px; background: var(--dc-red); color: #fff;
-      font-size: 10px; font-weight: 700; line-height: 18px; text-align: center;
-      border: 3px solid var(--dc-rail); box-sizing: content-box;
+      font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+      border: 2.5px solid var(--dc-rail); box-sizing: content-box;
       pointer-events: none;
     }
     .dc-rail-badge.green { background: var(--dc-green); }
@@ -1381,7 +1389,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261208-v26-discord";
+      const PAGE_UI_VERSION = "20261208-v27-discord";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -1753,12 +1761,114 @@
       const dcStageLeave = $("dc-stage-leave");
       const pickerQualityPills = $("picker-quality-pills");
 
+      let room = null;
+      let currentRoomName = "";
+      let isSharing = false;
+      let isSwitchingMode = false;
       let roomDirectory = { nodes: {}, rooms: [] };
       let roomDirectoryTimer = null;
-      let roomDirFollowupTimer = null;
+      let roomDirBurstTimers = [];
       let roomDirReqSeq = 0;
       let isSwitchingRoom = false;
       const isBusySwitching = () => isSwitchingMode || isSwitchingRoom;
+      const recentDepartureGuards = new Map();
+
+      function getLiveActiveRoomCounts() {
+        if (!room || !room.localParticipant) {
+          return { participants: 0, publishers: 0 };
+        }
+        const allP = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
+        const presentIds = new Set(allP.map((p) => p.identity));
+        const pCnt = allP.filter((p) => {
+          const o = getNativeOwner(p);
+          return !(o && presentIds.has(o));
+        }).length;
+        const pubCnt = getAvailableStreams().length;
+        return { participants: pCnt, publishers: pubCnt };
+      }
+
+      function applyLocalDepartureToDirectory(prevNode, prevRoom, peerCountBeforeSwitch, wasNativeBefore, wasSharingBefore) {
+        if (!prevNode || !prevRoom) return;
+        const alone = peerCountBeforeSwitch <= 0;
+        if (alone) {
+          recentDepartureGuards.set(`${prevNode}::${prevRoom}`, {
+            maxGhostParticipants: wasNativeBefore ? 2 : 1,
+            until: Date.now() + 2600,
+          });
+        }
+        if (!roomDirectory || typeof roomDirectory !== "object") return;
+        const dirNodes = roomDirectory.nodes || {};
+        const nStat = dirNodes[prevNode];
+        if (nStat) {
+          const list = Array.isArray(nStat.roomList) ? nStat.roomList : [];
+          const nextList = [];
+          for (const item of list) {
+            if (!item || item.room !== prevRoom) {
+              if (item) nextList.push(item);
+              continue;
+            }
+            if (!alone) {
+              const nextP = Math.max(1, Number(item.participants || 0) - 1);
+              const nextPub = Math.max(0, Number(item.publishers || 0) - (wasSharingBefore ? 1 : 0));
+              nextList.push({ room: item.room, participants: nextP, publishers: nextPub });
+            }
+          }
+          nStat.roomList = nextList;
+          nStat.rooms = nextList.length;
+          nStat.participants = nextList.reduce((acc, r) => acc + Math.max(0, Number(r.participants || 0)), 0);
+          nStat.publishers = nextList.reduce((acc, r) => acc + Math.max(0, Number(r.publishers || 0)), 0);
+        }
+        if (Array.isArray(roomDirectory.rooms)) {
+          const nextRooms = [];
+          for (const item of roomDirectory.rooms) {
+            if (!item || item.node !== prevNode || item.room !== prevRoom) {
+              if (item) nextRooms.push(item);
+              continue;
+            }
+            if (!alone) {
+              nextRooms.push({
+                ...item,
+                participants: Math.max(1, Number(item.participants || 0) - 1),
+                publishers: Math.max(0, Number(item.publishers || 0) - (wasSharingBefore ? 1 : 0)),
+              });
+            }
+          }
+          roomDirectory.rooms = nextRooms;
+        }
+      }
+
+      function filterGhostDepartures(dirData) {
+        if (!dirData || typeof dirData !== "object" || recentDepartureGuards.size === 0) return dirData;
+        const now = Date.now();
+        for (const [k, g] of Array.from(recentDepartureGuards.entries())) {
+          if (!g || now >= g.until) {
+            recentDepartureGuards.delete(k);
+          }
+        }
+        if (recentDepartureGuards.size === 0) return dirData;
+        const dirNodes = dirData.nodes || {};
+        for (const [k, g] of recentDepartureGuards.entries()) {
+          const sepIdx = k.indexOf("::");
+          if (sepIdx <= 0) continue;
+          const gNode = k.slice(0, sepIdx);
+          const gRoom = k.slice(sepIdx + 2);
+          if (gNode === currentNode && gRoom === currentRoomName) continue;
+          const nStat = dirNodes[gNode];
+          if (nStat && Array.isArray(nStat.roomList)) {
+            const ghostEntry = nStat.roomList.find((r) => r && r.room === gRoom);
+            if (ghostEntry && Number(ghostEntry.participants || 0) <= g.maxGhostParticipants) {
+              nStat.roomList = nStat.roomList.filter((r) => r && r.room !== gRoom);
+              nStat.rooms = nStat.roomList.length;
+              nStat.participants = nStat.roomList.reduce((acc, r) => acc + Math.max(0, Number(r.participants || 0)), 0);
+              nStat.publishers = nStat.roomList.reduce((acc, r) => acc + Math.max(0, Number(r.publishers || 0)), 0);
+              if (Array.isArray(dirData.rooms)) {
+                dirData.rooms = dirData.rooms.filter((r) => !(r && r.node === gNode && r.room === gRoom));
+              }
+            }
+          }
+        }
+        return dirData;
+      }
 
       function syncNodeSelection(nid) {
         const firstKey = Object.keys(NODE_META)[0] || "kr";
@@ -1847,13 +1957,29 @@
         const dirNodes = (roomDirectory && roomDirectory.nodes) || {};
         for (const [nid, meta] of Object.entries(NODE_META)) {
           const nStat = dirNodes[nid];
-          const pCount = nStat ? Number(nStat.participants || 0) : 0;
-          const pubCount = nStat ? Number(nStat.publishers || 0) : 0;
+          let pCount = nStat ? Number(nStat.participants || 0) : 0;
+          let pubCount = nStat ? Number(nStat.publishers || 0) : 0;
+          if (nid === currentNode && room && currentRoomName) {
+            let otherP = 0;
+            let otherPub = 0;
+            const roomList = nStat && Array.isArray(nStat.roomList) ? nStat.roomList : null;
+            if (roomList) {
+              for (const item of roomList) {
+                if (!item || item.room === currentRoomName) continue;
+                otherP += Math.max(0, Number(item.participants || 0));
+                otherPub += Math.max(0, Number(item.publishers || 0));
+              }
+            }
+            const live = getLiveActiveRoomCounts();
+            pCount = otherP + live.participants;
+            pubCount = otherPub + live.publishers;
+          }
           const isOnline = nStat ? !!nStat.ok : true;
           const isActive = nid === currentNode;
+          const switchingThis = isActive && isBusySwitching();
 
           const wrap = document.createElement("div");
-          wrap.className = "dc-rail-item" + (isActive ? " active" : "") + (pCount > 0 ? " has-users" : "");
+          wrap.className = "dc-rail-item" + (isActive ? " active" : "") + (switchingThis ? " switching" : "") + (pCount > 0 ? " has-users" : "");
 
           const pill = document.createElement("span");
           pill.className = "dc-rail-pill";
@@ -1943,13 +2069,9 @@
           let pubCnt = info ? Number(info.publishers || 0) : 0;
 
           if (isActive && room) {
-            const allP = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
-            const presentIds = new Set(allP.map((p) => p.identity));
-            pCnt = allP.filter((p) => {
-              const o = getNativeOwner(p);
-              return !(o && presentIds.has(o));
-            }).length;
-            pubCnt = getAvailableStreams().length;
+            const live = getLiveActiveRoomCounts();
+            pCnt = live.participants;
+            pubCnt = live.publishers;
           }
 
           const wrap = document.createElement("div");
@@ -2019,14 +2141,22 @@
           const d = await r.json();
           if (seq !== roomDirReqSeq || !room) return;
           if (d && typeof d === "object") {
-            roomDirectory = {
+            const filtered = filterGhostDepartures({
               nodes: d.nodes || {},
               rooms: Array.isArray(d.rooms) ? d.rooms : [],
-            };
+            });
+            roomDirectory = filtered;
             renderNodeRail();
             renderChannelSidebar();
           }
         } catch {}
+      }
+
+      function clearRoomDirectoryBurstTimers() {
+        for (const tid of roomDirBurstTimers) {
+          clearTimeout(tid);
+        }
+        roomDirBurstTimers = [];
       }
 
       function stopRoomDirectoryPolling() {
@@ -2035,19 +2165,24 @@
           clearInterval(roomDirectoryTimer);
           roomDirectoryTimer = null;
         }
-        if (roomDirFollowupTimer) {
-          clearTimeout(roomDirFollowupTimer);
-          roomDirFollowupTimer = null;
+        clearRoomDirectoryBurstTimers();
+      }
+
+      function scheduleRoomDirectoryBurst() {
+        clearRoomDirectoryBurstTimers();
+        pollRoomDirectory(true);
+        for (const delayMs of [1000, 2800]) {
+          const tid = setTimeout(() => {
+            roomDirBurstTimers = roomDirBurstTimers.filter((x) => x !== tid);
+            pollRoomDirectory(true);
+          }, delayMs);
+          roomDirBurstTimers.push(tid);
         }
       }
 
       function startRoomDirectoryPolling() {
         stopRoomDirectoryPolling();
-        pollRoomDirectory(true);
-        roomDirFollowupTimer = setTimeout(() => {
-          roomDirFollowupTimer = null;
-          pollRoomDirectory(true);
-        }, 1200);
+        scheduleRoomDirectoryBurst();
         roomDirectoryTimer = setInterval(() => pollRoomDirectory(false), 5000);
       }
 
@@ -2056,16 +2191,33 @@
         if (!cleanRoom || !sessionCreds || isBusySwitching()) return;
         if (cleanRoom === currentRoomName && room) return;
 
+        const prevNode = currentNode;
+        const prevRoom = currentRoomName;
+        const wasNativeBefore = nativeActive || nativeWokenForPicker;
+        const wasSharingBefore = isSharing || wasNativeBefore;
+        let peerCountBeforeSwitch = 0;
+        if (room && room.remoteParticipants) {
+          for (const p of room.remoteParticipants.values()) {
+            if (!getNativeOwner(p)) peerCountBeforeSwitch++;
+          }
+        }
+
         isSwitchingRoom = true;
         manualDisconnect = true;
         cancelAutoReconnect();
         pendingNodeSwitch = null;
         setShareControlsDisabled(true);
         setConnUI("切换频道中...", "warn");
+        applyLocalDepartureToDirectory(prevNode, prevRoom, peerCountBeforeSwitch, wasNativeBefore, wasSharingBefore);
+        if (targetNodeId && NODE_META[targetNodeId]) {
+          syncNodeSelection(targetNodeId);
+        } else {
+          renderNodeRail();
+        }
+        renderChannelSidebar();
 
         try {
           if (pickerOpen) closeNativePickerModal(false);
-          if (nativeActive || nativeWokenForPicker) await stopNativeShare(false);
           if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
           stopRoomDirectoryPolling();
           isSharing = false;
@@ -2075,10 +2227,17 @@
           stopAudioKeepalive();
           closeKeepalivePip();
           closeAllInboundP2P();
+          const teardownTasks = [];
+          if (wasNativeBefore) {
+            teardownTasks.push(stopNativeShare(false));
+          }
           if (room) {
             const oldRoom = room;
             room = null;
-            try { await oldRoom.disconnect(); } catch {}
+            teardownTasks.push(Promise.resolve().then(() => oldRoom.disconnect()).catch(() => {}));
+          }
+          if (teardownTasks.length) {
+            await Promise.allSettled(teardownTasks);
           }
           for (const rec of tiles.values()) {
             clearVideoFromTile(rec);
@@ -2114,9 +2273,10 @@
             roomView.classList.add("sidebar-collapsed");
           }
         } catch (err) {
-          currentRoomName = cleanRoom;
-          sessionCreds.roomName = cleanRoom;
-          roomLabel.textContent = cleanRoom;
+          currentRoomName = prevRoom || cleanRoom;
+          sessionCreds.roomName = currentRoomName;
+          roomLabel.textContent = currentRoomName;
+          syncNodeSelection(prevNode);
           setConnUI("已断开", "err");
           updateLayout();
           renderChannelSidebar();
@@ -2126,6 +2286,7 @@
           });
         } finally {
           isSwitchingRoom = false;
+          renderNodeRail();
           setShareControlsDisabled(false);
           syncShareButtonUI();
         }
@@ -2363,10 +2524,6 @@
       btnDismissBanner.onclick = () => roomBanner.classList.add("hidden");
       btnDismissP2p.onclick = () => p2pBanner.classList.add("hidden");
 
-      let room = null;
-      let currentRoomName = "";
-      let isSharing = false;
-      let isSwitchingMode = false;
       let manualDisconnect = false;
       let autoReconnectTimer = null;
       let autoReconnectAttempt = 0;
@@ -3203,6 +3360,7 @@
             dcEmptyRoster.appendChild(card);
           }
         }
+        renderNodeRail();
         renderChannelSidebar();
       }
 
@@ -5019,6 +5177,7 @@
           else dcUserSub.textContent = (chkTurbo && chkTurbo.checked) ? "极速硬编待命" : "仅看屏模式";
         }
         if (typeof renderChannelSidebar === "function" && room) {
+          renderNodeRail();
           renderChannelSidebar();
         }
       }
@@ -6453,6 +6612,8 @@
                 nativeStartGraceUntil = Date.now() + 8000;
                 startNativeHeartbeat();
                 syncShareButtonUI();
+                renderNodeRail();
+                scheduleRoomDirectoryBurst();
               } else {
                 nativeActive = false;
                 syncShareButtonUI();
@@ -6773,6 +6934,7 @@
           throw connErr;
         }
         roomEstablished = true;
+        recentDepartureGuards.delete(`${currentNode}::${currentRoomName}`);
 
         roomLabel.textContent = currentRoomName;
         if (dcUserName) dcUserName.textContent = name || sessionCreds.name || "Guest";
@@ -6849,11 +7011,20 @@
         setShareControlsDisabled(true);
         setConnUI("切换中...", "warn");
         if (broadcastSwitch) roomBanner.classList.add("hidden");
+        if (targetNode && NODE_META[targetNode] && targetNode !== prevNode) {
+          applyLocalDepartureToDirectory(prevNode, currentRoomName, peerCountBeforeSwitch, wasNative, wasSharing || wasNative);
+          syncNodeSelection(targetNode);
+          renderChannelSidebar();
+        } else {
+          renderNodeRail();
+        }
 
         try {
           if (broadcastSwitch && targetNode !== prevNode && room && room.state === LK.ConnectionState.Connected) {
             await sendSig({ t: "node-switch", node: targetNode, by: sessionCreds.name });
-            await new Promise((r) => setTimeout(r, 160));
+            if (peerCountBeforeSwitch > 0) {
+              await new Promise((r) => setTimeout(r, 160));
+            }
           }
           if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
           stopRoomDirectoryPolling();
@@ -6861,14 +7032,18 @@
             if (localShareMode === "p2p") await stopP2PShare(true);
             else if (localShareMode === "sfu") await stopSfuShare(true);
           }
+          const teardownTasks = [];
           if (wasNative) {
-            try { await fetch(NATIVE_API + "/api/stop", { method: "POST" }); } catch {}
+            teardownTasks.push(fetch(NATIVE_API + "/api/stop", { method: "POST" }).catch(() => {}));
           }
           closeAllInboundP2P();
           if (room) {
             const oldRoom = room;
             room = null;
-            try { await oldRoom.disconnect(); } catch {}
+            teardownTasks.push(Promise.resolve().then(() => oldRoom.disconnect()).catch(() => {}));
+          }
+          if (teardownTasks.length) {
+            await Promise.allSettled(teardownTasks);
           }
           for (const rec of tiles.values()) rec.el.remove();
           tiles.clear();
@@ -6919,6 +7094,8 @@
                 nativeStartGraceUntil = Date.now() + 8000;
                 startNativeHeartbeat();
                 syncShareButtonUI();
+                renderNodeRail();
+                scheduleRoomDirectoryBurst();
               } else {
                 nativeActive = false;
                 syncShareButtonUI();
@@ -6945,9 +7122,11 @@
         } catch (err) {
           syncNodeSelection(prevNode);
           syncTransportSelection(prevTransport);
+          renderChannelSidebar();
           showRoomErr("切换节点/传输协议失败：" + ((err && err.message) ? err.message : String(err)));
         } finally {
           isSwitchingMode = false;
+          renderNodeRail();
           setShareControlsDisabled(false);
           flushPendingNodeSwitch();
         }
