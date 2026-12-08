@@ -1946,11 +1946,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	lastGccApplyAt := time.Now()
 	ceilingKbps := 0
 	ceilingExpiresAt := time.Time{}
-	activeNativeFPS := curCfg.FPS
-	if activeNativeFPS <= 0 {
-		activeNativeFPS = 60
-	}
-	fpsThrottledAt := time.Time{}
 	nativeCrashCount := 0
 	lastNativeCrashAt := time.Time{}
 
@@ -2087,11 +2082,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					case <-time.After(500 * time.Millisecond):
 					}
 					if rerr := startVideo(curCfg, appliedKbps, gopMs, "采集恢复重连"); rerr == nil {
-						activeNativeFPS = curCfg.FPS
-						if activeNativeFPS <= 0 {
-							activeNativeFPS = 60
-						}
-						fpsThrottledAt = time.Time{}
 						continue
 					} else {
 						return rerr
@@ -2160,11 +2150,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					// 0ms seamless bitrate reconfiguration without restarting capture/encoder
 				} else {
 					appliedKbps = userTargetKbps
-					activeNativeFPS = curCfg.FPS
-					if activeNativeFPS <= 0 {
-						activeNativeFPS = 60
-					}
-					fpsThrottledAt = time.Time{}
 					log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
 						curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
 					if err := startVideo(curCfg, appliedKbps, gopMs, ""); err != nil {
@@ -2364,28 +2349,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 						}
 					}
 
-					// Dynamic 0ms FPS throttle (60fps -> 30fps under severe low-bitrate congestion, restore after 30s clean)
-					if curCfg.FPS >= 45 && activeNativeFPS > 30 && rxCapKbps <= 4500 && (severe || rxNetFreezes >= 1) {
-						if err := activeNative.SetFPS(30); err == nil {
-							if pll != nil {
-								pll.setFPS(30)
-							}
-							activeNativeFPS = 30
-							fpsThrottledAt = now
-							limText = fmt.Sprintf("稳帧30fps→%s", formatBitrateTag(appliedKbps))
-							log.Printf("[congestion] throttle FPS -> 30fps at %s to stabilize playback", formatBitrateTag(appliedKbps))
-						}
-					} else if activeNativeFPS < curCfg.FPS && !severe && rxNetFreezes == 0 && lossPct < 1.0 && nackPct < 2.0 && rxCapKbps >= 6000 && !fpsThrottledAt.IsZero() && now.Sub(fpsThrottledAt) >= 30*time.Second {
-						if err := activeNative.SetFPS(curCfg.FPS); err == nil {
-							if pll != nil {
-								pll.setFPS(curCfg.FPS)
-							}
-							activeNativeFPS = curCfg.FPS
-							fpsThrottledAt = time.Time{}
-							_, limText = computeDesiredNativeKbps(now)
-							log.Printf("[congestion] link recovered -> restore %dfps", curCfg.FPS)
-						}
-					}
 				} else {
 					// FFmpeg fallback: integer Mbps step-down (down to 2 Mbps) + dynamic GOP tightening
 					if severe && (effectiveMbps > 2 || gopMs > 500) {
@@ -2495,28 +2458,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 						}
 					}
 
-					// Dynamic 0ms FPS throttle (60fps -> 30fps under severe low-bitrate congestion, restore after 30s clean)
-					if curCfg.FPS >= 45 && activeNativeFPS > 30 && rxCapKbps <= 4500 && (severe || rxNetFreezes >= 1) {
-						if err := activeNative.SetFPS(30); err == nil {
-							if pll != nil {
-								pll.setFPS(30)
-							}
-							activeNativeFPS = 30
-							fpsThrottledAt = now
-							limText = fmt.Sprintf("稳帧30fps→%s", formatBitrateTag(appliedKbps))
-							log.Printf("[congestion] throttle FPS -> 30fps at %s to stabilize playback", formatBitrateTag(appliedKbps))
-						}
-					} else if activeNativeFPS < curCfg.FPS && !severe && rxNetFreezes == 0 && lossPct < 1.0 && nackPct < 2.0 && rxCapKbps >= 6000 && !fpsThrottledAt.IsZero() && now.Sub(fpsThrottledAt) >= 30*time.Second {
-						if err := activeNative.SetFPS(curCfg.FPS); err == nil {
-							if pll != nil {
-								pll.setFPS(curCfg.FPS)
-							}
-							activeNativeFPS = curCfg.FPS
-							fpsThrottledAt = time.Time{}
-							_, limText = computeDesiredNativeKbps(now)
-							log.Printf("[congestion] link recovered -> restore %dfps", curCfg.FPS)
-						}
-					}
 				}
 			}
 
