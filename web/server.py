@@ -185,6 +185,59 @@ def locate_room(room: str, preferred_node: str = "", force_refresh: bool = False
     return best_node, node_stats
 
 
+def list_all_active_rooms(force_refresh: bool = False) -> dict:
+    snapshot = query_all_nodes_rooms(force_refresh=force_refresh)
+    node_summary = {}
+    room_candidates = {}
+
+    for nid, info in NODES.items():
+        snap = snapshot.get(nid) or {"ok": False, "rooms": {}}
+        rooms_map = snap.get("rooms") or {}
+        label = info.get("short_label") or info.get("label") or nid
+        active_cnt = 0
+        total_p = 0
+        total_pub = 0
+        for rname, rstat in rooms_map.items():
+            p_cnt = int((rstat or {}).get("participants") or 0)
+            pub_cnt = int((rstat or {}).get("publishers") or 0)
+            if p_cnt <= 0:
+                continue
+            active_cnt += 1
+            total_p += p_cnt
+            total_pub += pub_cnt
+            score = (pub_cnt, p_cnt, 1 if nid == DEFAULT_NODE else 0)
+            prev = room_candidates.get(rname)
+            if not prev or score > prev["score"]:
+                room_candidates[rname] = {
+                    "score": score,
+                    "room": rname,
+                    "node": nid,
+                    "nodeLabel": label,
+                    "participants": p_cnt,
+                    "publishers": pub_cnt,
+                }
+        node_summary[nid] = {
+            "ok": bool(snap.get("ok")),
+            "label": label,
+            "rooms": active_cnt,
+            "participants": total_p,
+            "publishers": total_pub,
+        }
+
+    rooms = [
+        {
+            "room": item["room"],
+            "node": item["node"],
+            "nodeLabel": item["nodeLabel"],
+            "participants": item["participants"],
+            "publishers": item["publishers"],
+        }
+        for item in room_candidates.values()
+    ]
+    rooms.sort(key=lambda x: (-x["publishers"], -x["participants"], x["room"]))
+    return {"defaultNode": DEFAULT_NODE, "nodes": node_summary, "rooms": rooms}
+
+
 INDEX_HTML_PATH = os.environ.get(
     "SHARE_INDEX_HTML",
     os.path.join(_BASE_DIR, "static", "index.html"),
@@ -231,7 +284,7 @@ def get_ui_version() -> str:
         st = os.stat(INDEX_HTML_PATH)
         with _ui_ver_cache_lock:
             if st.st_mtime != _ui_ver_cache["mtime"]:
-                raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(65536)
+                raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(262144)
                 m = re.search(r'PAGE_UI_VERSION\s*=\s*"([^"]+)"', raw)
                 _ui_ver_cache["ver"] = m.group(1) if m else str(int(st.st_mtime))
                 _ui_ver_cache["mtime"] = st.st_mtime
@@ -334,6 +387,16 @@ class Handler(BaseHTTPRequestHandler):
                 "defaultNode": DEFAULT_NODE,
                 "nodes": node_stats,
             })
+            return
+
+        if self.path == "/api/rooms":
+            data = self._read_json_body()
+            if data is None:
+                self._send_json(400, {"error": "invalid json"})
+                return
+            if not self._check_password(data):
+                return
+            self._send_json(200, list_all_active_rooms())
             return
 
         if self.path != "/api/token":

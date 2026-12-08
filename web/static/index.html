@@ -7,383 +7,712 @@
   <title>TachanShare · 极速屏幕共享</title>
   <style>
     :root {
-      --bg: #0b0e14;
-      --panel: #131823;
-      --panel-2: #1a2130;
-      --border: #273145;
-      --text: #e6edf7;
-      --muted: #8b98b1;
-      --accent: #4c8dff;
-      --accent-hover: #3b7cf0;
-      --danger: #e5534b;
-      --ok: #3fb950;
-      --warn: #d29922;
-      --radius: 12px;
+      --dc-rail: #1e1f22;
+      --dc-sidebar: #2b2d31;
+      --dc-dock: #232428;
+      --dc-bg: #313338;
+      --dc-bg-elevated: #383a40;
+      --dc-floating: #111214;
+      --dc-input: #1e1f22;
+      --dc-stage: #000000;
+      --dc-hover: rgba(78, 80, 88, 0.32);
+      --dc-active: rgba(78, 80, 88, 0.58);
+      --dc-divider: rgba(255, 255, 255, 0.07);
+      --dc-border: rgba(255, 255, 255, 0.08);
+      --dc-text: #f2f3f5;
+      --dc-text-normal: #dbdee1;
+      --dc-text-label: #b5bac1;
+      --dc-muted: #949ba4;
+      --dc-faint: #80848e;
+      --dc-blurple: #5865f2;
+      --dc-blurple-hover: #4752c4;
+      --dc-blurple-active: #3c45a5;
+      --dc-green: #23a55a;
+      --dc-green-bright: #2dc770;
+      --dc-red: #f23f42;
+      --dc-red-btn: #da373c;
+      --dc-red-hover: #a12828;
+      --dc-warn: #f0b232;
+      --dc-link: #00a8fc;
+
+      /* Legacy token aliases used across dynamic elements */
+      --bg: var(--dc-input);
+      --panel: var(--dc-sidebar);
+      --panel-2: var(--dc-bg);
+      --border: var(--dc-border);
+      --text: var(--dc-text);
+      --muted: var(--dc-muted);
+      --accent: var(--dc-blurple);
+      --accent-hover: var(--dc-blurple-hover);
+      --danger: var(--dc-red-btn);
+      --ok: var(--dc-green);
+      --warn: var(--dc-warn);
+      --radius: 8px;
     }
+
     * { box-sizing: border-box; }
     html, body {
       margin: 0; padding: 0; height: 100%;
-      background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--dc-rail); color: var(--dc-text);
+      font-family: "gg sans", "Noto Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
       -webkit-font-smoothing: antialiased;
+      font-size: 14px;
     }
-    button, input, select {
-      font: inherit; color: var(--text);
-    }
+    button, input, select { font: inherit; color: var(--dc-text); }
     .hidden { display: none !important; }
 
-    /* Join View */
-    #join-view {
-      min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px;
-    }
-    .card {
-      width: 100%; max-width: 420px; background: var(--panel);
-      border: 1px solid var(--border); border-radius: 16px; padding: 28px;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.45);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-    .brand-dot {
-      width: 11px; height: 11px; border-radius: 50%; background: var(--accent);
-      box-shadow: 0 0 12px var(--accent);
-    }
-    .card h1 { margin: 0; font-size: 20px; font-weight: 600; }
-    .sub { margin: 0 0 22px; font-size: 13px; color: var(--muted); line-height: 1.5; }
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-    .field input, .field select {
-      width: 100%; padding: 10px 12px; border-radius: 10px;
-      background: var(--bg); border: 1px solid var(--border); outline: none;
-      transition: border-color .15s;
-    }
-    .field input:focus, .field select:focus { border-color: var(--accent); }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .chip {
-      padding: 4px 10px; font-size: 12px; border-radius: 999px;
-      background: var(--panel-2); border: 1px solid var(--border);
-      color: var(--muted); cursor: pointer;
-    }
-    .chip:hover, .chip.active { border-color: var(--accent); color: var(--text); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #141517; }
+
+    /* Shared Buttons */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--panel-2); cursor: pointer; font-size: 13px; font-weight: 500;
-      transition: background .15s, border-color .15s, opacity .15s;
+      padding: 8px 14px; border-radius: 4px; border: none;
+      background: #4e5058; color: var(--dc-text);
+      cursor: pointer; font-size: 13px; font-weight: 500; line-height: 1.2;
+      transition: background .15s ease, color .15s ease, opacity .15s ease;
       white-space: nowrap;
     }
-    .btn:hover:not(:disabled) { background: #232c40; }
+    .btn:hover:not(:disabled) { background: #6d6f78; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-    .btn-danger { background: rgba(229,83,75,0.16); border-color: rgba(229,83,75,0.45); color: #ff8e87; }
-    .btn-danger:hover:not(:disabled) { background: rgba(229,83,75,0.28); }
-    .btn-full { width: 100%; padding: 11px 16px; font-size: 14px; margin-top: 6px; }
-    .err-box {
-      margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13px;
-      background: rgba(229,83,75,0.14); border: 1px solid rgba(229,83,75,0.4); color: #ffb4ae;
+    .btn-primary { background: var(--dc-blurple); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--dc-blurple-hover); }
+    .btn-primary:active:not(:disabled) { background: var(--dc-blurple-active); }
+    .btn-danger { background: var(--dc-red-btn); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: var(--dc-red-hover); }
+    .btn-ghost {
+      background: transparent; color: var(--dc-text-label);
+      padding: 6px 10px;
     }
+    .btn-ghost:hover:not(:disabled) { background: var(--dc-hover); color: var(--dc-text); }
+    .btn-full { width: 100%; padding: 12px 16px; font-size: 15px; font-weight: 600; margin-top: 8px; border-radius: 4px; }
 
-    /* Room View */
-    #room-view {
-      height: 100%; display: flex; flex-direction: column; overflow: hidden;
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--dc-muted);
+      display: inline-block; flex-shrink: 0;
     }
-    .topbar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 10px 16px; background: var(--panel);
-      border-bottom: 1px solid var(--border); flex-shrink: 0;
-    }
-    .top-left, .top-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 10px; border-radius: 999px; font-size: 12px;
-      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
-    }
-    .pill strong { color: var(--text); font-weight: 600; }
-    .pill.warn { color: var(--warn); border-color: rgba(210,153,34,.55); background: rgba(210,153,34,.12); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-    .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(63,185,80,.7); }
-    .dot.warn { background: var(--warn); }
-    .dot.err { background: var(--danger); }
+    .dot.ok { background: var(--dc-green-bright); box-shadow: 0 0 8px rgba(45, 199, 112, 0.55); }
+    .dot.warn { background: var(--dc-warn); }
+    .dot.err { background: var(--dc-red); }
+
     select.ctrl {
-      padding: 7px 10px; border-radius: 10px; background: var(--bg);
-      border: 1px solid var(--border); font-size: 12px; outline: none;
+      padding: 8px 10px; border-radius: 4px; background: var(--dc-input);
+      border: 1px solid rgba(0, 0, 0, 0.25); font-size: 13px; color: var(--dc-text);
+      outline: none; transition: border-color .15s;
     }
+    select.ctrl:focus { border-color: var(--dc-link); }
     select.ctrl:disabled { opacity: 0.55; cursor: not-allowed; }
-    label.chk {
-      display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
-      color: var(--muted); padding: 6px 10px; border-radius: 10px;
-      background: var(--panel-2); border: 1px solid var(--border); cursor: pointer;
-    }
-    label.chk input { margin: 0; accent-color: var(--accent); }
 
+    label.chk {
+      display: inline-flex; align-items: center; gap: 8px; font-size: 13px;
+      color: var(--dc-text-normal); cursor: pointer; user-select: none;
+    }
+    label.chk input { margin: 0; accent-color: var(--dc-blurple); width: 16px; height: 16px; cursor: pointer; }
+
+    .err-box {
+      margin-top: 12px; padding: 10px 12px; border-radius: 4px; font-size: 13px;
+      background: rgba(242, 63, 66, 0.14); border: 1px solid rgba(242, 63, 66, 0.45);
+      color: #ff9f9f;
+    }
+
+    /* ================= JOIN VIEW (Discord Login / Invite Card) ================= */
+    #join-view {
+      min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px;
+      background:
+        radial-gradient(ellipse 80% 60% at 15% 10%, rgba(88, 101, 242, 0.36) 0%, transparent 60%),
+        radial-gradient(ellipse 70% 55% at 88% 85%, rgba(60, 69, 165, 0.32) 0%, transparent 60%),
+        linear-gradient(145deg, #1b1d26 0%, #111216 100%);
+    }
+    .card {
+      width: 100%; max-width: 480px; background: var(--dc-bg);
+      border-radius: 8px; padding: 32px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    }
+    .brand {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      gap: 12px; margin-bottom: 6px;
+    }
+    .dc-login-emblem {
+      width: 52px; height: 52px; border-radius: 16px;
+      background: var(--dc-blurple); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 8px 20px rgba(88, 101, 242, 0.38);
+    }
+    .card h1 { margin: 0; font-size: 24px; font-weight: 700; color: var(--dc-text); letter-spacing: -0.02em; }
+    .sub {
+      margin: 0 0 22px; font-size: 14px; color: var(--dc-text-label);
+      line-height: 1.5; text-align: center;
+    }
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block; font-size: 12px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.02em;
+      color: var(--dc-text-label); margin-bottom: 8px;
+    }
+    .req-star { color: var(--dc-red); margin-left: 2px; }
+    .field input, .field select {
+      width: 100%; height: 40px; padding: 8px 12px; border-radius: 4px;
+      background: var(--dc-input); border: 1px solid rgba(0, 0, 0, 0.25);
+      color: var(--dc-text); outline: none; transition: border-color .15s;
+    }
+    .field input::placeholder { color: var(--dc-faint); }
+    .field input:focus, .field select:focus { border-color: var(--dc-link); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      padding: 4px 10px; font-size: 12px; font-weight: 500; border-radius: 4px;
+      background: var(--dc-sidebar); border: 1px solid var(--dc-border);
+      color: var(--dc-text-label); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+      transition: background .15s, color .15s, border-color .15s;
+    }
+    .chip:hover, .chip.active {
+      background: rgba(88, 101, 242, 0.22);
+      border-color: rgba(88, 101, 242, 0.6);
+      color: var(--dc-text);
+    }
+    #join-room-hint {
+      margin-top: 6px; font-size: 12px; color: var(--dc-green-bright); min-height: 16px; line-height: 1.4;
+    }
+
+    /* ================= ROOM VIEW (Discord 3-Column Shell) ================= */
+    #room-view {
+      height: 100%; display: flex; flex-direction: row; overflow: hidden;
+      background: var(--dc-rail); position: relative;
+    }
+
+    /* 1. Leftmost Server / Node Rail (72px) */
+    .dc-rail {
+      width: 72px; flex-shrink: 0; background: var(--dc-rail);
+      display: flex; flex-direction: column; align-items: center;
+      padding: 12px 0; gap: 8px; overflow-y: auto; overflow-x: hidden;
+      user-select: none; z-index: 20;
+    }
+    .dc-rail::-webkit-scrollbar { width: 0; height: 0; }
+    .dc-rail-divider {
+      width: 32px; height: 2px; border-radius: 1px;
+      background: rgba(255, 255, 255, 0.08); margin: 2px 0; flex-shrink: 0;
+    }
+    .dc-rail-list {
+      display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%;
+    }
+    .dc-rail-item {
+      position: relative; width: 100%; display: flex; justify-content: center; align-items: center;
+      flex-shrink: 0;
+    }
+    .dc-rail-pill {
+      position: absolute; left: 0; width: 4px; height: 0;
+      background: #ffffff; border-radius: 0 4px 4px 0;
+      transition: height .18s ease, opacity .18s ease; opacity: 0;
+    }
+    .dc-rail-item.has-users .dc-rail-pill { height: 8px; opacity: 1; }
+    .dc-rail-item:hover .dc-rail-pill { height: 20px; opacity: 1; }
+    .dc-rail-item.active .dc-rail-pill { height: 40px; opacity: 1; }
+
+    .dc-rail-btn {
+      position: relative; width: 48px; height: 48px; border-radius: 24px;
+      border: none; background: var(--dc-bg); color: var(--dc-text);
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; font-weight: 600; font-size: 13px; text-decoration: none;
+      transition: border-radius .18s cubic-bezier(0.2, 0.8, 0.2, 1), background .18s ease, color .18s ease;
+    }
+    .dc-rail-btn:hover, .dc-rail-item.active .dc-rail-btn {
+      border-radius: 16px; background: var(--dc-blurple); color: #fff;
+    }
+    .dc-rail-btn.brand { background: var(--dc-blurple); border-radius: 16px; color: #fff; }
+    .dc-rail-btn.action { background: var(--dc-bg); color: var(--dc-green-bright); }
+    .dc-rail-btn.action:hover { background: var(--dc-green); color: #fff; border-radius: 16px; }
+    .dc-rail-btn.node-offline { opacity: 0.55; }
+    .dc-rail-short {
+      font-size: 12px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1;
+      max-width: 42px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      text-align: center;
+    }
+    .dc-rail-badge {
+      position: absolute; right: -2px; bottom: -2px;
+      min-width: 18px; height: 18px; padding: 0 5px;
+      border-radius: 999px; background: var(--dc-red); color: #fff;
+      font-size: 10px; font-weight: 700; line-height: 18px; text-align: center;
+      border: 3px solid var(--dc-rail); box-sizing: content-box;
+      pointer-events: none;
+    }
+    .dc-rail-badge.green { background: var(--dc-green); }
+
+    /* 2. Channel Sidebar (240px) */
+    .dc-sidebar {
+      width: 240px; flex-shrink: 0; background: var(--dc-sidebar);
+      display: flex; flex-direction: column; overflow: hidden;
+      border-top-left-radius: 8px;
+      transition: width .2s ease, transform .2s ease;
+      z-index: 15;
+    }
+    #room-view.sidebar-collapsed .dc-sidebar { width: 0; }
+    .dc-sidebar-header {
+      height: 48px; padding: 0 12px 0 16px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.24);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.12);
+    }
+    .dc-sidebar-title-wrap {
+      display: flex; align-items: center; gap: 7px; min-width: 0;
+    }
+    .dc-sidebar-title {
+      font-size: 15px; font-weight: 700; color: var(--dc-text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dc-header-node-tag {
+      font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;
+      background: rgba(88, 101, 242, 0.18); color: #a5b0ff;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .dc-icon-btn {
+      width: 30px; height: 30px; border-radius: 4px; border: none;
+      background: transparent; color: var(--dc-text-label);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; flex-shrink: 0; padding: 0;
+      transition: background .12s, color .12s;
+    }
+    .dc-icon-btn:hover { background: var(--dc-hover); color: var(--dc-text); }
+    .dc-icon-btn.active { color: var(--dc-green-bright); background: rgba(45, 199, 112, 0.14); }
+    .dc-icon-btn.danger:hover { background: rgba(242, 63, 66, 0.18); color: #ff7e80; }
+
+    .dc-channels {
+      flex: 1; min-height: 0; overflow-y: auto; padding: 12px 8px;
+    }
+    .dc-cat-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 6px; margin-bottom: 4px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+      color: var(--dc-muted); text-transform: uppercase; user-select: none;
+    }
+    .dc-cat-label { display: inline-flex; align-items: center; gap: 4px; }
+    .dc-cat-add {
+      width: 20px; height: 20px; border: none; border-radius: 4px;
+      background: transparent; color: var(--dc-muted); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1;
+    }
+    .dc-cat-add:hover { color: var(--dc-text); background: var(--dc-hover); }
+
+    .dc-custom-room-form {
+      display: flex; align-items: center; gap: 4px; margin: 4px 2px 8px;
+    }
+    .dc-custom-room-form input {
+      flex: 1; min-width: 0; height: 30px; padding: 4px 8px; border-radius: 4px;
+      background: var(--dc-input); border: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--dc-text); font-size: 12px; outline: none;
+    }
+    .dc-custom-room-form input:focus { border-color: var(--dc-link); }
+
+    .dc-channel-list { display: flex; flex-direction: column; gap: 2px; }
+    .dc-channel-wrap { display: flex; flex-direction: column; }
+    .dc-channel-row {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 6px 8px; border-radius: 4px; border: none;
+      background: transparent; color: var(--dc-muted);
+      cursor: pointer; text-align: left; font-size: 14px; font-weight: 500;
+      transition: background .12s, color .12s;
+    }
+    .dc-channel-row:hover { background: var(--dc-hover); color: var(--dc-text-normal); }
+    .dc-channel-row.active { background: var(--dc-active); color: var(--dc-text); font-weight: 600; }
+    .dc-channel-left {
+      display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
+    }
+    .dc-channel-icon { width: 18px; height: 18px; color: var(--dc-faint); flex-shrink: 0; }
+    .dc-channel-row.active .dc-channel-icon { color: var(--dc-text-label); }
+    .dc-channel-name {
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dc-channel-meta {
+      display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    }
+    .dc-ch-cnt {
+      font-size: 11px; color: var(--dc-muted); font-variant-numeric: tabular-nums;
+      background: rgba(0, 0, 0, 0.25); padding: 1px 6px; border-radius: 999px;
+    }
+    .dc-live-pill {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 1px 6px; border-radius: 999px;
+      background: var(--dc-red); color: #fff;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.03em;
+      line-height: 14px; flex-shrink: 0; text-transform: uppercase;
+    }
+    .dc-live-pill.sfu-tag { background: var(--dc-blurple); }
+    .dc-live-pill.p2p-tag { background: var(--dc-green); }
+
+    /* Nested Member List inside Active Channel (#member-bar) */
+    .dc-member-list {
+      display: flex; flex-direction: column; gap: 2px;
+      padding: 2px 0 6px 22px;
+    }
+    .member {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 8px; border-radius: 4px;
+      background: transparent; border: none; color: var(--dc-text-label);
+      font-size: 13px; white-space: nowrap;
+      transition: background .12s, color .12s;
+    }
+    .member.clickable { cursor: pointer; }
+    .member.clickable:hover { background: var(--dc-hover); color: var(--dc-text); }
+    .member.watching { background: rgba(88, 101, 242, 0.2); color: var(--dc-text); }
+    .dc-member-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .dc-avatar {
+      position: relative; width: 24px; height: 24px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 11px; font-weight: 700; flex-shrink: 0; user-select: none;
+    }
+    .dc-avatar.lg { width: 32px; height: 32px; font-size: 13px; }
+    .dc-avatar.xl { width: 64px; height: 64px; font-size: 24px; }
+    .dc-avatar-dot {
+      position: absolute; right: -1px; bottom: -1px;
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--dc-green-bright); border: 2px solid var(--dc-sidebar);
+    }
+    .dc-avatar.lg .dc-avatar-dot {
+      width: 10px; height: 10px; border-color: var(--dc-dock);
+    }
+    .dc-member-name {
+      overflow: hidden; text-overflow: ellipsis; font-weight: 500;
+    }
+    .dc-member-tags { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .dc-turbo-chip {
+      font-size: 10px; font-weight: 700; padding: 1px 4px; border-radius: 4px;
+      background: rgba(45, 199, 112, 0.18); color: var(--dc-green-bright);
+    }
+
+    /* Bottom Dock Stack */
+    .dc-dock-stack {
+      flex-shrink: 0; background: var(--dc-dock);
+      border-top: 1px solid rgba(0, 0, 0, 0.28);
+    }
+    .dc-stream-status-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-bottom: 1px solid var(--dc-divider);
+      background: rgba(35, 165, 90, 0.08);
+    }
+    .dc-stream-status-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .dc-stream-status-title { font-size: 12px; font-weight: 700; color: var(--dc-green-bright); line-height: 1.2; }
+    .dc-stream-status-sub {
+      font-size: 11px; color: var(--dc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .dc-conn-panel {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-bottom: 1px solid var(--dc-divider);
+    }
+    .dc-conn-info { min-width: 0; flex: 1; }
+    .dc-conn-row1 {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 13px; font-weight: 600; color: var(--dc-green-bright);
+    }
+    .dc-conn-row1.warn { color: var(--dc-warn); }
+    .dc-conn-row1.err { color: var(--dc-red); }
+    .dc-net-sub {
+      margin-top: 2px; font-size: 11px; color: var(--dc-muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dc-net-sub.warn { color: var(--dc-warn); }
+    .dc-conn-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+
+    .dc-user-dock {
+      height: 52px; padding: 0 8px 0 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .dc-user-info {
+      display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+    }
+    .dc-user-text { min-width: 0; }
+    .dc-user-name {
+      font-size: 13px; font-weight: 600; color: var(--dc-text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2;
+    }
+    .dc-user-sub {
+      font-size: 11px; color: var(--dc-muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2;
+    }
+    .dc-dock-controls { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+
+    /* Compact Discord Dock Turbo Toggle (#turbo-wrap) */
+    label.turbo-toggle {
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      height: 30px; padding: 0 8px; border-radius: 4px;
+      font-size: 11px; font-weight: 700; color: var(--dc-text-label);
+      background: transparent; border: none;
+      cursor: pointer; user-select: none;
+      transition: background .15s ease, color .15s ease;
+    }
+    label.turbo-toggle:hover { background: var(--dc-hover); color: var(--dc-text); }
+    label.turbo-toggle input {
+      position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+    }
+    label.turbo-toggle.active {
+      color: var(--dc-green-bright); background: rgba(45, 199, 112, 0.16);
+    }
+    label.turbo-toggle:has(input:focus-visible) {
+      outline: 2px solid var(--dc-blurple); outline-offset: 1px;
+    }
+
+    /* 3. Main Video Stage Wrap */
+    .dc-stage-wrap {
+      flex: 1; min-width: 0; display: flex; flex-direction: column;
+      background: var(--dc-stage); overflow: hidden; position: relative;
+    }
+    .dc-stage-header {
+      height: 48px; padding: 0 14px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: rgba(30, 31, 34, 0.92);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      z-index: 10;
+    }
+    .dc-stage-header-left, .dc-stage-header-right {
+      display: flex; align-items: center; gap: 8px; min-width: 0;
+    }
+    .dc-stage-title {
+      font-size: 15px; font-weight: 700; color: var(--dc-text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dc-stage-node-pill {
+      padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600;
+      background: var(--dc-bg); color: var(--dc-text-label);
+      border: 1px solid var(--dc-border); white-space: nowrap;
+    }
+    .dc-header-share-btn { padding: 6px 12px; font-size: 12px; font-weight: 600; border-radius: 4px; }
+
+    /* Banners */
     .banner {
-      padding: 8px 16px; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center;
-      justify-content: space-between; gap: 12px; flex-shrink: 0;
-      background: rgba(210,153,34,0.14); border-bottom: 1px solid rgba(210,153,34,0.35); color: #f2cc60;
+      padding: 8px 14px; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 10px; flex-shrink: 0;
+      background: rgba(240, 178, 50, 0.14); border-bottom: 1px solid rgba(240, 178, 50, 0.32);
+      color: #fbd576;
     }
     .banner.err {
-      background: rgba(229,83,75,0.14); border-bottom-color: rgba(229,83,75,0.4); color: #ffb4ae;
+      background: rgba(242, 63, 66, 0.16); border-bottom-color: rgba(242, 63, 66, 0.38); color: #ffb4b5;
+    }
+    .banner.update {
+      background: rgba(88, 101, 242, 0.18); border-bottom-color: rgba(88, 101, 242, 0.45); color: #dfe3ff;
     }
     .banner-actions { display: flex; align-items: center; gap: 8px; }
 
+    /* Stream Switcher Bar (Go Live Ribbon) */
+    .stream-switcher {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 14px;
+      background: #141518; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      flex-shrink: 0;
+    }
+    .switcher-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1; }
+    .switcher-label { font-size: 12px; color: var(--dc-muted); white-space: nowrap; font-weight: 600; }
+    .switcher-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .switcher-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .stream-tab {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 6px; font-size: 12px;
+      background: var(--dc-sidebar); border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--dc-text-label); cursor: pointer;
+      transition: background .15s, border-color .15s, color .15s;
+      white-space: nowrap; max-width: 240px;
+    }
+    .stream-tab:hover { background: var(--dc-bg); color: var(--dc-text); border-color: rgba(255, 255, 255, 0.16); }
+    .stream-tab.active {
+      background: rgba(88, 101, 242, 0.24); border-color: var(--dc-blurple);
+      color: var(--dc-text); font-weight: 600;
+    }
+    .stream-tab .stream-name { overflow: hidden; text-overflow: ellipsis; }
+    .stream-tab .stream-tag {
+      font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 700;
+      background: var(--dc-red); color: #fff;
+    }
+    .stream-mode-btn {
+      padding: 5px 10px; border-radius: 4px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--dc-border); background: var(--dc-sidebar);
+      color: var(--dc-text-label); cursor: pointer; white-space: nowrap;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    .stream-mode-btn:hover { background: var(--dc-bg); color: var(--dc-text); }
+    .stream-mode-btn.active {
+      background: var(--dc-blurple); border-color: var(--dc-blurple); color: #fff;
+    }
+
+    /* Stage Body */
     .stage {
       flex: 1; min-height: 0; padding: 14px; overflow: auto;
       display: flex; flex-direction: column;
+      background: radial-gradient(circle at 50% 45%, #111318 0%, #000000 75%);
     }
     .empty-state {
       flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      text-align: center; gap: 10px; color: var(--muted);
-      border: 1px dashed var(--border); border-radius: 16px; padding: 32px;
+      text-align: center; gap: 16px; color: var(--dc-muted);
+      padding: 24px;
     }
-    .empty-state h2 { margin: 0; font-size: 17px; color: var(--text); font-weight: 500; }
-    .empty-state p { margin: 0; font-size: 13px; max-width: 520px; line-height: 1.65; }
+    .dc-empty-roster {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+      gap: 14px; width: 100%; max-width: 820px;
+    }
+    .dc-roster-card {
+      position: relative; width: 220px; aspect-ratio: 16 / 9;
+      border-radius: 12px; background: var(--dc-rail);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .dc-roster-card.me { border-color: rgba(88, 101, 242, 0.45); }
+    .dc-roster-name {
+      position: absolute; left: 10px; bottom: 8px;
+      padding: 3px 8px; border-radius: 6px;
+      background: rgba(17, 18, 20, 0.85); color: var(--dc-text);
+      font-size: 12px; font-weight: 600; max-width: calc(100% - 20px);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .empty-state h2 { margin: 0; font-size: 18px; color: var(--dc-text); font-weight: 600; }
+    .empty-state p { margin: 0; font-size: 13px; max-width: 520px; line-height: 1.6; color: var(--dc-muted); }
 
     .grid {
       flex: 1; min-height: 0; display: grid; gap: 12px;
-      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
       align-content: stretch;
     }
     .grid.single { grid-template-columns: 1fr; }
     .tile {
-      position: relative; background: #000; border: 1px solid var(--border);
-      border-radius: 14px; overflow: hidden; display: flex; align-items: center; justify-content: center;
-      min-height: 280px;
+      position: relative; background: #000; border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center;
+      min-height: 280px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
     }
-    .tile.pinned { grid-column: 1 / -1; min-height: 68vh; }
-    .tile video {
-      width: 100%; height: 100%; object-fit: contain; display: block; background: #000;
-    }
+    .tile.pinned { grid-column: 1 / -1; min-height: 66vh; }
+    .tile video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
     .tile-top {
-      position: absolute; top: 10px; left: 10px; right: 10px;
+      position: absolute; top: 12px; left: 12px; right: 12px;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      pointer-events: none;
+      pointer-events: none; z-index: 3;
     }
-    .tile-meta-group {
-      display: inline-flex; align-items: center; gap: 6px; min-width: 0;
-    }
+    .tile-meta-group { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
     .badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 12px;
-      background: rgba(11,14,20,0.78); backdrop-filter: blur(8px);
-      border: 1px solid rgba(255,255,255,0.12); color: #f0f6fc;
-      display: inline-flex; align-items: center; gap: 6px;
-      white-space: nowrap;
+      padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      background: rgba(17, 18, 20, 0.84); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.1); color: var(--dc-text);
+      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
     }
     .badge.mode-p2p {
-      background: rgba(63,185,80,0.22); border-color: rgba(63,185,80,0.5); color: #7ee787;
-      font-weight: 600; font-size: 11px; padding: 3px 8px;
+      background: rgba(35, 165, 90, 0.25); border-color: rgba(45, 199, 112, 0.55); color: #7ef0a8;
+      font-size: 11px; padding: 3px 8px;
     }
     .badge.mode-sfu {
-      background: rgba(76,141,255,0.22); border-color: rgba(76,141,255,0.5); color: #9ec5ff;
-      font-weight: 600; font-size: 11px; padding: 3px 8px;
+      background: rgba(88, 101, 242, 0.28); border-color: rgba(88, 101, 242, 0.65); color: #b7c0ff;
+      font-size: 11px; padding: 3px 8px;
     }
-    .badge.stats { font-variant-numeric: tabular-nums; color: #b8c7e0; font-size: 11px; }
-    .badge.stats.warn { color: #f2cc60; border-color: rgba(210,153,34,0.45); }
+    .badge.stats { font-variant-numeric: tabular-nums; color: #c7ccd6; font-size: 11px; font-weight: 500; }
+    .badge.stats.warn { color: var(--dc-warn); border-color: rgba(240, 178, 50, 0.45); }
     .badge.mute-pill {
       pointer-events: auto; cursor: pointer;
-      background: rgba(210,153,34,0.22); border-color: rgba(210,153,34,0.52); color: #f2cc60;
-      font-size: 11px; font-weight: 500; padding: 3px 9px;
+      background: rgba(240, 178, 50, 0.22); border-color: rgba(240, 178, 50, 0.6); color: #fbd576;
+      font-size: 11px; font-weight: 600; padding: 4px 10px;
       transition: background .15s, border-color .15s;
     }
-    .badge.mute-pill:hover {
-      background: rgba(210,153,34,0.34); border-color: rgba(210,153,34,0.8); color: #ffe08a;
-    }
+    .badge.mute-pill:hover { background: rgba(240, 178, 50, 0.36); color: #ffe7a8; }
+
     .tile-bar {
-      position: absolute; left: 10px; right: 10px; bottom: 10px;
+      position: absolute; left: 12px; right: 12px; bottom: 12px;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 7px 10px; border-radius: 10px;
-      background: rgba(11,14,20,0.82); backdrop-filter: blur(8px);
-      border: 1px solid rgba(255,255,255,0.12);
-      opacity: 0; transition: opacity .18s;
+      padding: 8px 12px; border-radius: 10px;
+      background: rgba(17, 18, 20, 0.88); backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      opacity: 0; transition: opacity .18s; z-index: 3;
     }
     .tile:hover .tile-bar, .tile:focus-within .tile-bar, .tile.touch .tile-bar { opacity: 1; }
     .tile-controls { display: flex; align-items: center; gap: 6px; }
     .tile-btn {
-      padding: 5px 9px; font-size: 12px; border-radius: 8px;
-      border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
-      color: #fff; cursor: pointer;
+      padding: 5px 10px; font-size: 12px; font-weight: 500; border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.08);
+      color: #fff; cursor: pointer; transition: background .12s;
     }
-    .tile-btn:hover { background: rgba(255,255,255,0.18); }
-    .tile-btn.active { background: rgba(47,129,247,0.32); border-color: rgba(47,129,247,0.75); color: #dceeff; }
-    .vol { width: 84px; accent-color: var(--accent); cursor: pointer; }
+    .tile-btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .tile-btn.active { background: var(--dc-blurple); border-color: var(--dc-blurple); color: #fff; }
+    .vol { width: 84px; accent-color: var(--dc-blurple); cursor: pointer; }
 
-    /* Advanced Settings Popover */
-    .adv-wrap { position: relative; }
-    .adv-pop {
-      position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
-      width: 286px; padding: 14px; border-radius: 14px;
-      background: var(--panel); border: 1px solid var(--border);
-      box-shadow: 0 18px 48px rgba(0,0,0,0.58);
-      display: flex; flex-direction: column; gap: 10px;
-    }
-    .adv-row { display: flex; flex-direction: column; gap: 4px; }
-    .adv-row label { font-size: 11px; color: var(--muted); }
-    .adv-row select.ctrl { width: 100%; }
-    .adv-note {
-      font-size: 11px; color: var(--muted); line-height: 1.45;
-      border-top: 1px solid var(--border); padding-top: 8px;
-    }
-
-    /* Zero-GPU Local Preview Placeholder */
+    /* Local Zero-GPU Placeholder inside Tile */
     .local-placeholder {
       position: absolute; inset: 0; z-index: 2;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 10px; padding: 24px; text-align: center;
-      background: radial-gradient(circle at 50% 35%, #162033 0%, #0b0e14 75%);
+      gap: 12px; padding: 24px; text-align: center;
+      background: radial-gradient(circle at 50% 35%, #24262e 0%, #111214 78%);
     }
     .local-placeholder .lp-title {
-      font-size: 15px; font-weight: 600; color: var(--text);
+      font-size: 16px; font-weight: 700; color: var(--dc-text);
       display: inline-flex; align-items: center; gap: 8px;
     }
     .local-placeholder .lp-sub {
-      font-size: 12px; color: var(--muted); max-width: 360px; line-height: 1.5;
+      font-size: 13px; color: var(--dc-muted); max-width: 380px; line-height: 1.55;
     }
     .local-placeholder .lp-stat {
-      font-size: 12px; color: #9ec5ff; font-variant-numeric: tabular-nums;
-      padding: 4px 12px; border-radius: 999px;
-      background: rgba(76,141,255,0.12); border: 1px solid rgba(76,141,255,0.3);
+      font-size: 12px; font-weight: 600; color: #b7c0ff; font-variant-numeric: tabular-nums;
+      padding: 5px 12px; border-radius: 999px;
+      background: rgba(88, 101, 242, 0.16); border: 1px solid rgba(88, 101, 242, 0.4);
     }
 
-    .footer {
-      display: flex; align-items: center; gap: 8px; padding: 8px 16px;
-      background: var(--panel); border-top: 1px solid var(--border);
-      overflow-x: auto; flex-shrink: 0; font-size: 12px; color: var(--muted);
+    /* Bottom Stage Circular Action Dock */
+    .dc-stage-dock {
+      height: 68px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; gap: 12px;
+      padding: 0 16px;
+      background: linear-gradient(180deg, rgba(0,0,0,0.65) 0%, #0b0c0e 100%);
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
     }
-    .member {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px;
-      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
-      white-space: nowrap;
+    .dc-circle-btn {
+      width: 46px; height: 46px; border-radius: 50%; border: none;
+      background: #2b2d31; color: var(--dc-text);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; position: relative;
+      transition: background .15s, transform .12s, color .15s;
     }
-    .member .live {
-      font-size: 10px; padding: 1px 6px; border-radius: 999px;
-      background: rgba(63,185,80,0.2); color: #56d364; border: 1px solid rgba(63,185,80,0.45);
+    .dc-circle-btn:hover:not(:disabled) { background: #3b3d44; transform: translateY(-1px); }
+    .dc-circle-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+    .dc-circle-btn.active { background: var(--dc-green); color: #fff; }
+    .dc-circle-btn.blurple-active { background: var(--dc-blurple); color: #fff; }
+    .dc-circle-btn.muted-warn { background: rgba(242, 63, 66, 0.22); color: #ff8e90; }
+    .dc-circle-btn.hangup {
+      width: 56px; border-radius: 24px;
+      background: var(--dc-red-btn); color: #fff;
     }
-    .member .live.sfu {
-      background: rgba(76,141,255,0.2); color: #9ec5ff; border-color: rgba(76,141,255,0.45);
+    .dc-circle-btn.hangup:hover { background: var(--dc-red-hover); }
+
+    /* Advanced Settings Popover (Fixed to avoid sidebar overflow clipping) */
+    .adv-wrap { position: relative; display: inline-flex; }
+    .adv-pop {
+      position: fixed; left: 84px; bottom: 64px; z-index: 160;
+      width: 300px; max-height: calc(100vh - 90px); overflow-y: auto;
+      padding: 14px; border-radius: 8px;
+      background: var(--dc-floating); border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.68);
+      display: flex; flex-direction: column; gap: 10px;
     }
-    .member.clickable {
-      cursor: pointer; transition: border-color .15s, background .15s;
+    .adv-pop-title {
+      font-size: 12px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.03em; color: var(--dc-text-label);
+      padding-bottom: 6px; border-bottom: 1px solid var(--dc-divider);
     }
-    .member.clickable:hover {
-      border-color: var(--accent); background: #232c40;
-    }
-    .member.watching {
-      border-color: rgba(76,141,255,0.65); background: rgba(76,141,255,0.14);
+    .adv-row { display: flex; flex-direction: column; gap: 4px; }
+    .adv-row label { font-size: 11px; font-weight: 600; color: var(--dc-muted); }
+    .adv-row select.ctrl { width: 100%; }
+    .adv-note {
+      font-size: 11px; color: var(--dc-muted); line-height: 1.45;
+      border-top: 1px solid var(--dc-divider); padding-top: 8px;
     }
 
-    /* Stream Switcher Bar */
-    .stream-switcher {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; padding: 8px 16px;
-      background: rgba(19,24,35,0.92); border-bottom: 1px solid var(--border);
-      flex-shrink: 0;
-    }
-    .switcher-left {
-      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1;
-    }
-    .switcher-label {
-      font-size: 12px; color: var(--muted); white-space: nowrap;
-    }
-    .switcher-tabs {
-      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    }
-    .switcher-right {
-      display: flex; align-items: center; gap: 6px; flex-shrink: 0;
-    }
-    .stream-tab {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 11px; border-radius: 999px; font-size: 12px;
-      background: var(--panel-2); border: 1px solid var(--border);
-      color: var(--muted); cursor: pointer;
-      transition: background .15s, border-color .15s, color .15s;
-      white-space: nowrap; max-width: 240px;
-    }
-    .stream-tab:hover {
-      border-color: #3a4864; color: var(--text); background: #232c40;
-    }
-    .stream-tab.active {
-      background: rgba(76,141,255,0.18); border-color: var(--accent);
-      color: var(--text); font-weight: 500;
-      box-shadow: 0 0 0 1px rgba(76,141,255,0.22);
-    }
-    .stream-tab .stream-name {
-      overflow: hidden; text-overflow: ellipsis;
-    }
-    .stream-tab .stream-tag {
-      font-size: 10px; padding: 1px 5px; border-radius: 999px;
-      background: rgba(255,255,255,0.08); color: var(--muted);
-    }
-    .stream-tab.active .stream-tag {
-      background: rgba(76,141,255,0.24); color: #9ec5ff;
-    }
-    .stream-mode-btn {
-      padding: 5px 10px; border-radius: 8px; font-size: 12px;
-      border: 1px solid var(--border); background: var(--panel-2);
-      color: var(--muted); cursor: pointer; white-space: nowrap;
-      transition: background .15s, border-color .15s, color .15s;
-    }
-    .stream-mode-btn:hover {
-      border-color: #3a4864; color: var(--text); background: #232c40;
-    }
-    .stream-mode-btn.active {
-      background: rgba(76,141,255,0.18); border-color: var(--accent); color: #9ec5ff;
-    }
-
-    /* Turbo Mode Pill Toggle */
-    label.turbo-toggle {
-      position: relative;
-      display: inline-flex; align-items: center; gap: 7px;
-      padding: 5px 10px 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 500;
-      color: var(--muted); background: var(--panel-2); border: 1px solid var(--border);
-      cursor: pointer; user-select: none;
-      transition: background .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease;
-    }
-    label.turbo-toggle:hover { border-color: #3a4864; color: var(--text); }
-    label.turbo-toggle input {
-      position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
-    }
-    label.turbo-toggle .turbo-switch {
-      position: relative; width: 30px; height: 17px; border-radius: 999px;
-      background: #2c364d; border: 1px solid rgba(255,255,255,0.08);
-      transition: background .2s ease, border-color .2s ease; flex-shrink: 0;
-    }
-    label.turbo-toggle .turbo-switch::after {
-      content: ""; position: absolute; top: 1px; left: 1px;
-      width: 13px; height: 13px; border-radius: 50%; background: #c5d1e5;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.45);
-      transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1), background .2s ease;
-    }
-    label.turbo-toggle.active {
-      color: #7ee787; background: rgba(63,185,80,0.13);
-      border-color: rgba(63,185,80,0.48);
-      box-shadow: 0 0 14px rgba(63,185,80,0.14);
-    }
-    label.turbo-toggle.active .turbo-switch {
-      background: var(--ok); border-color: rgba(63,185,80,0.8);
-    }
-    label.turbo-toggle.active .turbo-switch::after {
-      transform: translateX(13px); background: #fff;
-    }
-    label.turbo-toggle:has(input:focus-visible) {
-      outline: 2px solid var(--accent); outline-offset: 2px;
-    }
-
-    /* Chromium-style Native Screen & Window Picker Modal */
+    /* Go Live Picker Modal (#native-picker-modal) */
     .picker-backdrop {
       position: fixed; inset: 0; z-index: 200;
       display: flex; align-items: center; justify-content: center; padding: 16px;
-      background: rgba(6, 9, 15, 0.72);
-      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      background: rgba(0, 0, 0, 0.76);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
       animation: pickerFadeIn .14s ease-out;
     }
-    @keyframes pickerFadeIn {
-      from { opacity: 0; }
-      to { opacity: 1; }
-    }
+    @keyframes pickerFadeIn { from { opacity: 0; } to { opacity: 1; } }
     .picker-dialog {
       width: 100%; max-width: 760px; max-height: 88vh;
       display: flex; flex-direction: column;
-      background: #141925; border: 1px solid #2b364d; border-radius: 16px;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset;
+      background: var(--dc-bg); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.68);
       overflow: hidden;
       animation: pickerPopIn .16s cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -393,174 +722,170 @@
     }
     .picker-header {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 16px 20px 12px;
+      padding: 16px 20px 10px;
     }
-    .picker-header-left {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0;
-    }
-    .picker-title {
-      margin: 0; font-size: 16px; font-weight: 600; color: var(--text); letter-spacing: -0.01em;
-    }
+    .picker-header-left { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+    .picker-title { margin: 0; font-size: 18px; font-weight: 700; color: var(--dc-text); }
     .picker-badge {
       display: inline-flex; align-items: center; gap: 4px;
-      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
-      color: #8be99a; background: rgba(63, 185, 80, 0.14);
-      border: 1px solid rgba(63, 185, 80, 0.38); white-space: nowrap;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      color: #7ef0a8; background: rgba(35, 165, 90, 0.16);
+      border: 1px solid rgba(45, 199, 112, 0.4); white-space: nowrap;
     }
-    .picker-header-actions {
-      display: flex; align-items: center; gap: 6px; flex-shrink: 0;
-    }
+    .picker-header-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .picker-icon-btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-      height: 30px; padding: 0 10px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--panel-2);
-      color: var(--muted); font-size: 12px; cursor: pointer;
-      transition: background .15s, color .15s, border-color .15s;
+      height: 30px; padding: 0 10px; border-radius: 4px;
+      border: none; background: var(--dc-sidebar);
+      color: var(--dc-text-label); font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: background .15s, color .15s;
     }
-    .picker-icon-btn:hover:not(:disabled) { background: #232c40; color: var(--text); border-color: #3a4864; }
+    .picker-icon-btn:hover:not(:disabled) { background: var(--dc-bg-elevated); color: var(--dc-text); }
     .picker-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .picker-close-btn {
-      width: 30px; padding: 0; font-size: 18px; line-height: 1;
-    }
+    .picker-close-btn { width: 30px; padding: 0; font-size: 18px; line-height: 1; }
     .picker-tabs {
       display: flex; align-items: center; gap: 4px;
-      padding: 0 20px; border-bottom: 1px solid var(--border);
+      padding: 0 20px; border-bottom: 1px solid var(--dc-divider);
     }
     .picker-tab {
       position: relative; padding: 10px 14px; background: transparent; border: none;
-      color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 6px;
-      transition: color .15s;
+      color: var(--dc-muted); font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; transition: color .15s;
     }
-    .picker-tab:hover { color: var(--text); }
-    .picker-tab.active { color: #7db0ff; font-weight: 600; }
+    .picker-tab:hover { color: var(--dc-text); }
+    .picker-tab.active { color: var(--dc-text); }
     .picker-tab.active::after {
-      content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2.5px;
-      border-radius: 2px 2px 0 0; background: var(--accent);
+      content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px;
+      background: var(--dc-blurple);
     }
-    .picker-tab-count {
-      font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
-    }
-    .picker-tab.active .picker-tab-count { color: #9ec5ff; }
+    .picker-tab-count { font-size: 11px; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
+    .picker-tab.active .picker-tab-count { color: #b7c0ff; }
     .picker-body {
-      flex: 1; min-height: 220px; max-height: 52vh; overflow-y: auto;
-      padding: 16px 20px; background: #0f131d;
+      flex: 1; min-height: 220px; max-height: 46vh; overflow-y: auto;
+      padding: 16px 20px; background: var(--dc-rail);
     }
-    .picker-grid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-      gap: 12px;
-    }
+    .picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
     .picker-card {
       display: flex; flex-direction: column; gap: 8px; padding: 8px;
-      border-radius: 12px; background: #161c2a; border: 1.5px solid #263046;
+      border-radius: 6px; background: var(--dc-sidebar); border: 2px solid transparent;
       cursor: pointer; text-align: left; outline: none;
-      transition: border-color .15s, background .15s, box-shadow .15s, transform .12s;
+      transition: border-color .15s, background .15s;
     }
-    .picker-card:hover {
-      border-color: #3f5278; background: #1a2234;
-    }
+    .picker-card:hover { background: var(--dc-bg); border-color: rgba(255, 255, 255, 0.14); }
     .picker-card.selected {
-      border-color: var(--accent); background: rgba(76, 141, 255, 0.12);
-      box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.34), 0 8px 24px rgba(76, 141, 255, 0.18);
+      border-color: var(--dc-blurple); background: rgba(88, 101, 242, 0.14);
     }
     .picker-thumb-wrap {
       position: relative; width: 100%; aspect-ratio: 16 / 9;
-      background: #080b11; border-radius: 8px; overflow: hidden;
-      border: 1px solid rgba(255,255,255,0.06);
+      background: #0d0e11; border-radius: 4px; overflow: hidden;
       display: flex; align-items: center; justify-content: center;
     }
-    .picker-thumb {
-      width: 100%; height: 100%; object-fit: contain; display: block;
-    }
-    .picker-thumb-empty {
-      font-size: 12px; color: #67758f; user-select: none;
-    }
+    .picker-thumb { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .picker-thumb-empty { font-size: 12px; color: var(--dc-faint); user-select: none; }
     .picker-primary-tag {
       position: absolute; top: 6px; left: 6px;
-      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600;
-      background: rgba(76, 141, 255, 0.88); color: #fff;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+      padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 700;
+      background: var(--dc-blurple); color: #fff;
     }
     .picker-min-tag {
       position: absolute; top: 6px; right: 6px;
-      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 500;
-      background: rgba(11, 14, 20, 0.82); color: #d29922;
-      border: 1px solid rgba(210, 153, 34, 0.45);
+      padding: 2px 7px; border-radius: 4px; font-size: 10px; font-weight: 600;
+      background: rgba(17, 18, 20, 0.85); color: var(--dc-warn);
     }
-    .picker-meta {
-      display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 2px 2px;
-    }
+    .picker-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 2px; }
     .picker-card-title {
-      font-size: 13px; font-weight: 500; color: var(--text);
+      font-size: 13px; font-weight: 600; color: var(--dc-text);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .picker-card-sub {
-      font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+      font-size: 11px; color: var(--dc-muted); font-variant-numeric: tabular-nums;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .picker-state {
       min-height: 210px; display: flex; flex-direction: column;
       align-items: center; justify-content: center; text-align: center;
-      gap: 12px; padding: 24px 16px; color: var(--muted);
+      gap: 12px; padding: 24px 16px; color: var(--dc-muted);
     }
     .picker-spinner {
       width: 28px; height: 28px; border-radius: 50%;
-      border: 3px solid rgba(76, 141, 255, 0.2); border-top-color: var(--accent);
+      border: 3px solid rgba(88, 101, 242, 0.25); border-top-color: var(--dc-blurple);
       animation: pickerSpin .75s linear infinite;
     }
     @keyframes pickerSpin { to { transform: rotate(360deg); } }
-    .picker-state-title { font-size: 14px; font-weight: 500; color: var(--text); }
-    .picker-state-sub { font-size: 12px; color: var(--muted); max-width: 440px; line-height: 1.55; }
+    .picker-state-title { font-size: 14px; font-weight: 600; color: var(--dc-text); }
+    .picker-state-sub { font-size: 12px; color: var(--dc-muted); max-width: 440px; line-height: 1.55; }
     .picker-err-card {
-      max-width: 480px; width: 100%; padding: 18px 20px; border-radius: 12px;
-      background: rgba(210, 153, 34, 0.08); border: 1px solid rgba(210, 153, 34, 0.35);
+      max-width: 480px; width: 100%; padding: 18px 20px; border-radius: 6px;
+      background: rgba(240, 178, 50, 0.08); border: 1px solid rgba(240, 178, 50, 0.35);
       display: flex; flex-direction: column; align-items: center; gap: 12px;
     }
-    .picker-err-card .picker-err-msg {
-      font-size: 13px; color: #f4d68c; line-height: 1.6;
-    }
-    .picker-err-actions {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
-    }
+    .picker-err-card .picker-err-msg { font-size: 13px; color: #fbd576; line-height: 1.6; }
+    .picker-err-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
     .picker-inline-err {
-      margin: 0 20px 10px; padding: 8px 12px; border-radius: 8px; font-size: 12px;
-      background: rgba(229,83,75,0.14); border: 1px solid rgba(229,83,75,0.4); color: #ffb4ae;
+      margin: 8px 20px 0; padding: 8px 12px; border-radius: 4px; font-size: 12px;
+      background: rgba(242, 63, 66, 0.16); border: 1px solid rgba(242, 63, 66, 0.45); color: #ffb4b5;
     }
     .picker-update-bar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 10px; padding: 8px 20px;
-      background: rgba(76, 141, 255, 0.1);
-      border-top: 1px solid rgba(76, 141, 255, 0.22);
-      border-bottom: 1px solid rgba(76, 141, 255, 0.22);
-      font-size: 12px; color: #dbe9ff;
+      background: rgba(88, 101, 242, 0.14);
+      border-bottom: 1px solid rgba(88, 101, 242, 0.28);
+      font-size: 12px; color: #dfe3ff;
     }
-    .picker-update-info {
-      display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+    .picker-update-info { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .picker-update-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .picker-update-btn { padding: 4px 11px; font-size: 12px; border-radius: 4px; }
+
+    .picker-quality-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 20px;
+      background: var(--dc-bg); border-top: 1px solid var(--dc-divider);
     }
-    .picker-update-actions {
-      display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+    .picker-quality-label { font-size: 12px; font-weight: 700; color: var(--dc-text-label); }
+    .picker-quality-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .picker-q-pill {
+      padding: 5px 10px; border-radius: 4px; border: 1px solid var(--dc-border);
+      background: var(--dc-sidebar); color: var(--dc-text-label);
+      font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: background .12s, border-color .12s, color .12s;
     }
-    .picker-update-btn {
-      padding: 4px 11px; font-size: 12px; border-radius: 8px;
+    .picker-q-pill:hover { background: var(--dc-bg-elevated); color: var(--dc-text); }
+    .picker-q-pill.active {
+      background: var(--dc-blurple); border-color: var(--dc-blurple); color: #fff; font-weight: 600;
     }
+
     .picker-footer {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 12px; padding: 12px 20px;
-      background: var(--panel); border-top: 1px solid var(--border);
+      background: var(--dc-sidebar); border-top: 1px solid rgba(0, 0, 0, 0.25);
     }
     .picker-audio-chk {
       display: inline-flex; align-items: center; gap: 7px; font-size: 13px;
-      color: var(--text); cursor: pointer; user-select: none;
+      color: var(--dc-text); cursor: pointer; user-select: none;
     }
-    .picker-audio-chk input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
-    .picker-footer-actions {
-      display: flex; align-items: center; gap: 8px;
+    .picker-audio-chk input { margin: 0; width: 16px; height: 16px; accent-color: var(--dc-blurple); cursor: pointer; }
+    .picker-footer-actions { display: flex; align-items: center; gap: 8px; }
+
+    .dc-drawer-backdrop {
+      display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 12;
     }
 
+    @media (max-width: 860px) {
+      .dc-rail { width: 60px; }
+      .dc-sidebar {
+        position: fixed; top: 0; bottom: 0; left: 60px; z-index: 30;
+        width: 244px; box-shadow: 12px 0 32px rgba(0, 0, 0, 0.6);
+      }
+      #room-view.sidebar-collapsed .dc-sidebar { transform: translateX(-320px); width: 244px; pointer-events: none; }
+      #room-view:not(.sidebar-collapsed) .dc-drawer-backdrop { display: block; }
+      .adv-pop { left: 12px; right: 12px; bottom: 76px; width: auto; max-width: 340px; margin: 0 auto; }
+    }
     @media (max-width: 640px) {
       .grid { grid-template-columns: 1fr; }
       .tile-bar { opacity: 1; }
-      .stream-switcher { padding: 8px 12px; }
+      .stream-switcher { padding: 8px 10px; }
+      .dc-stage-node-pill { display: none; }
+      .dc-roster-card { width: 160px; }
     }
   </style>
 </head>
@@ -568,18 +893,24 @@
   <section id="join-view">
     <form class="card" id="join-form">
       <div class="brand">
-        <span class="brand-dot"></span>
-        <h1>屏幕共享</h1>
+        <div class="dc-login-emblem" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+        </div>
+        <h1>欢迎来到 TachanShare</h1>
       </div>
-      <p class="sub">开箱自动 GPU 硬编与防卡顿缓冲 · 语音请继续使用 TS6</p>
+      <p class="sub">低延迟 GPU 零拷贝屏幕共享 · 专注看屏（无聊天/语音）</p>
 
       <div class="field">
-        <label for="in-name">昵称</label>
-        <input id="in-name" type="text" maxlength="24" placeholder="输入你的昵称" required autocomplete="nickname" />
+        <label for="in-name">昵称<span class="req-star">*</span></label>
+        <input id="in-name" type="text" maxlength="24" placeholder="输入你的显示昵称" required autocomplete="nickname" />
       </div>
 
       <div class="field">
-        <label for="in-room">房间名</label>
+        <label for="in-room">共享频道<span class="req-star">*</span></label>
         <input id="in-room" type="text" maxlength="32" value="TeamA" required />
         <div class="chips" id="room-chips">
           <button type="button" class="chip" data-room="TeamA">TeamA</button>
@@ -590,157 +921,386 @@
       </div>
 
       <div class="field">
-        <label for="in-pw">访问密码</label>
+        <label for="in-pw">访问密码<span class="req-star">*</span></label>
         <input id="in-pw" type="password" placeholder="输入房间访问密码（成功进入后自动记住）" required autocomplete="current-password" />
       </div>
 
       <div class="field">
-        <label for="in-node">中转节点</label>
-        <select id="in-node" class="ctrl" style="width:100%;height:40px;padding:0 10px;">
+        <label for="in-node">中转服务器</label>
+        <select id="in-node" class="ctrl">
           <option value="auto" selected>自动定位（优先进入该房间已有人的节点）</option>
           <option value="kr">首尔 30M（低延迟直连 · 限 20 Mbps）</option>
           <option value="us">洛杉矶 200M（超高码率 · 限 60 Mbps）</option>
           <option value="us30">洛杉矶 30M（不限流量 · 限 12 Mbps）</option>
           <option value="uk">伦敦 500M（超高码率 · 限 60 Mbps）</option>
         </select>
-        <div id="join-room-hint" style="margin-top:6px;font-size:12px;color:#7ee787;min-height:16px;"></div>
+        <div id="join-room-hint"></div>
       </div>
 
-      <button type="submit" class="btn btn-primary btn-full" id="btn-join">进入房间</button>
+      <button type="submit" class="btn btn-primary btn-full" id="btn-join">进入频道</button>
       <div id="join-err" class="err-box hidden"></div>
     </form>
   </section>
 
   <section id="room-view" class="hidden">
-    <header class="topbar">
-      <div class="top-left">
-        <span class="pill"><span class="dot" id="conn-dot"></span><strong id="room-label">TeamA</strong></span>
-        <span class="pill" id="conn-state">连接中...</span>
-        <span class="pill" id="net-pill">信令: 检测中</span>
+    <div id="dc-drawer-backdrop" class="dc-drawer-backdrop"></div>
+
+    <!-- 1. Leftmost Server / Node Rail -->
+    <nav class="dc-rail" aria-label="中转节点导航">
+      <div class="dc-rail-item active" id="dc-rail-brand">
+        <span class="dc-rail-pill"></span>
+        <button type="button" class="dc-rail-btn brand" title="TachanShare 屏幕共享" aria-label="TachanShare">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <path d="M8 21h8M12 17v4"/>
+            <path d="M9 10l3-3 3 3M12 7v6"/>
+          </svg>
+        </button>
       </div>
-      <div class="top-right">
-        <select id="node-select" class="ctrl" title="切换中转节点（同房成员需选同一节点）">
-          <option value="kr">节点: 首尔 30M</option>
-          <option value="us">节点: 洛杉矶 200M</option>
-          <option value="us30">节点: 洛杉矶 30M</option>
-          <option value="uk">节点: 伦敦 500M</option>
-        </select>
-        <select id="preset-select" class="ctrl" title="共享画质模式（自动 GPU 硬编与防卡顿）">
-          <option value="1080p60" selected>流畅 60fps（推荐 · 1080p）</option>
-          <option value="1080p30">高清文字 30fps（代码/文档）</option>
-          <option value="720p60">游戏高负载 720p 60fps（更稳）</option>
-        </select>
-        <label class="chk" id="audio-wrap">
-          <input type="checkbox" id="chk-audio" checked />
-          共享声音
-        </label>
-        <label class="turbo-toggle" id="turbo-wrap" title="开启后使用本机原生硬编 60fps 共享（免游戏遮挡降帧，关闭则走浏览器原生共享）">
-          <input type="checkbox" id="chk-turbo" />
-          <span class="turbo-label">⚡ 极速</span>
-          <span class="turbo-switch" aria-hidden="true"></span>
-        </label>
-        <button type="button" class="btn btn-primary" id="btn-share">开始共享屏幕</button>
-        <button type="button" class="btn" id="btn-copy">复制链接</button>
-        <div class="adv-wrap" id="adv-wrap">
-          <button type="button" class="btn" id="btn-adv" title="高级网络与编码选项">⚙ 高级</button>
-          <div id="adv-pop" class="adv-pop hidden">
-            <div class="adv-row">
-              <label for="mode-select">连接方式</label>
-              <select id="mode-select" class="ctrl">
-                <option value="sfu" selected>服务器中转（默认·稳通）</option>
-                <option value="p2p">P2P 直连（失败自动切中转）</option>
-              </select>
+      <div class="dc-rail-divider"></div>
+      <div id="dc-node-rail" class="dc-rail-list"></div>
+      <div class="dc-rail-divider"></div>
+      <div class="dc-rail-item">
+        <span class="dc-rail-pill"></span>
+        <button type="button" class="dc-rail-btn action" id="dc-rail-add-room" title="创建或加入自定义频道" aria-label="添加频道">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dc-rail-item">
+        <span class="dc-rail-pill"></span>
+        <a class="dc-rail-btn action" id="dc-rail-download" href="/downloads/TachanShare.exe" download="TachanShare.exe" target="_blank" rel="noopener" title="下载 Windows 极速客户端 (TachanShare.exe)">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </a>
+      </div>
+    </nav>
+
+    <!-- 2. Channel & Member Sidebar -->
+    <aside class="dc-sidebar" aria-label="共享频道与在线成员">
+      <div class="dc-sidebar-header">
+        <div class="dc-sidebar-title-wrap">
+          <span class="dc-sidebar-title">TachanShare</span>
+          <span class="dc-header-node-tag" id="dc-header-node">首尔</span>
+        </div>
+        <button type="button" class="dc-icon-btn" id="dc-sidebar-collapse" title="收起频道栏" aria-label="收起频道栏">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="dc-channels">
+        <div class="dc-cat-row">
+          <span class="dc-cat-label">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+            共享频道
+          </span>
+          <button type="button" class="dc-cat-add" id="dc-btn-add-room" title="输入自定义频道名">+</button>
+        </div>
+
+        <form id="dc-custom-room-form" class="dc-custom-room-form hidden">
+          <input id="dc-custom-room-input" type="text" maxlength="32" placeholder="输入频道名后回车..." />
+          <button type="submit" class="btn btn-primary" style="padding:5px 8px;font-size:12px;">加入</button>
+        </form>
+
+        <div id="dc-channel-list" class="dc-channel-list"></div>
+        <footer id="member-bar" class="dc-member-list"></footer>
+      </div>
+
+      <div class="dc-dock-stack">
+        <div id="dc-stream-status-bar" class="dc-stream-status-bar hidden">
+          <div class="dc-stream-status-left">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2dc770" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+              <rect x="2" y="3" width="20" height="14" rx="2"/>
+              <line x1="8" y1="21" x2="16" y2="21"/>
+              <line x1="12" y1="17" x2="12" y2="21"/>
+            </svg>
+            <div style="min-width:0;">
+              <div class="dc-stream-status-title">正在共享屏幕</div>
+              <div class="dc-stream-status-sub" id="dc-stream-status-sub">准备中...</div>
             </div>
-            <div class="adv-row">
-              <label for="transport-select">传输协议</label>
-              <select id="transport-select" class="ctrl">
-                <option value="auto" selected>UDP 优先（默认）</option>
-                <option value="tcp">强制 TCP（UDP 受限时用）</option>
-              </select>
-            </div>
-            <div class="adv-row">
-              <label for="codec-select">视频编码</label>
-              <select id="codec-select" class="ctrl">
-                <option value="auto" selected>自动（优先 AV1 / 回退 H.264）</option>
-                <option value="h265">H.265（HEVC GPU 硬编）</option>
-                <option value="h264">H.264（通用兼容）</option>
-                <option value="vp9">VP9（软编高清晰）</option>
-                <option value="av1">AV1（RTX 40/50 硬件编码·省码率）</option>
-                <option value="vp8">VP8（通用软编）</option>
-              </select>
-            </div>
-            <div class="adv-row">
-              <label for="bitrate-select">码率上限</label>
-              <select id="bitrate-select" class="ctrl">
-                <option value="auto" selected>自动调节（防突发卡顿）</option>
-                <option value="4000000">4 Mbps（省流量）</option>
-                <option value="8000000">8 Mbps（均衡流畅）</option>
-                <option value="12000000">12 Mbps（高画质）</option>
-                <option value="20000000">20 Mbps（超清）</option>
-                <option value="30000000">30 Mbps（高帧超清）</option>
-                <option value="40000000">40 Mbps（极致无损感）</option>
-                <option value="50000000">50 Mbps（拉满 · 需 200M/500M 节点）</option>
-              </select>
-            </div>
-            <div class="adv-row">
-              <label for="buffer-select">观看防卡缓冲</label>
-              <select id="buffer-select" class="ctrl">
-                <option value="auto" selected>均衡低延迟（默认 · 自动防冻）</option>
-                <option value="smooth">防卡平滑（+400ms · 抗双轮重传）</option>
-                <option value="cinema">极致防冻（+650ms · 单机/弱网）</option>
-              </select>
-            </div>
-            <div class="adv-row" style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;">
-              <label>OBS WHIP 推流（直推本房间）</label>
-              <button type="button" class="btn" id="btn-copy-whip" style="width:100%;font-size:12px;">复制 OBS WHIP 服务器地址</button>
-              <div id="whip-copy-hint" style="font-size:11px;color:var(--muted);line-height:1.45;margin-top:4px;">OBS 推流服务选「WHIP」，服务器粘贴上述地址，Bearer 令牌填房间密码（需本机运行 TachanShare.exe，免额外端口、支持 AV1/H.265/H.264 与游戏捕获）。</div>
-            </div>
-            <div class="adv-note">默认已启用 GPU 硬编、动态 FlexFEC 抗丢包、观看端平滑缓冲（可在视频栏一键切「防卡: 平滑/影院」），一般无需手动调整。</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:2px;">
+            <button type="button" class="dc-icon-btn hidden" id="dc-stream-switch-src" title="切换共享窗口/屏幕" aria-label="切换源">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/>
+                <polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/>
+              </svg>
+            </button>
+            <button type="button" class="dc-icon-btn danger" id="dc-stream-stop-quick" title="停止共享" aria-label="停止共享">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="5" width="14" height="14" rx="2"/>
+              </svg>
+            </button>
           </div>
         </div>
-        <button type="button" class="btn btn-danger" id="btn-leave">退出</button>
-      </div>
-    </header>
 
-    <div id="audio-banner" class="banner hidden">
-      <span>浏览器已拦截自动播放音频，点击右侧按钮启用共享画面声音。</span>
-      <div class="banner-actions">
-        <button type="button" class="btn btn-primary" id="btn-unlock-audio">启用声音</button>
+        <div class="dc-conn-panel">
+          <div class="dc-conn-info">
+            <div class="dc-conn-row1" id="dc-conn-row1">
+              <svg id="dc-sig-icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="3" y="15" width="4" height="6" rx="1"/>
+                <rect x="10" y="10" width="4" height="11" rx="1"/>
+                <rect x="17" y="4" width="4" height="17" rx="1"/>
+              </svg>
+              <span class="dot" id="conn-dot"></span>
+              <span id="conn-state">连接中...</span>
+            </div>
+            <div class="dc-net-sub" id="net-pill">信令: 检测中</div>
+          </div>
+          <div class="dc-conn-actions">
+            <button type="button" class="dc-icon-btn" id="btn-copy" title="复制邀请链接" aria-label="复制邀请链接">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              </svg>
+            </button>
+            <button type="button" class="dc-icon-btn danger" id="btn-leave" title="退出频道" aria-label="退出频道">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
+                <line x1="22" y1="2" x2="15" y2="9"/><polyline points="15 3 15 9 21 9"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="dc-user-dock">
+          <div class="dc-user-info">
+            <div class="dc-avatar lg" id="dc-user-avatar" style="background:#5865f2;">
+              <span id="dc-user-initial">T</span>
+              <span class="dc-avatar-dot"></span>
+            </div>
+            <div class="dc-user-text">
+              <div class="dc-user-name" id="dc-user-name">Guest</div>
+              <div class="dc-user-sub" id="dc-user-sub">仅看屏模式</div>
+            </div>
+          </div>
+          <div class="dc-dock-controls">
+            <label class="turbo-toggle" id="turbo-wrap" title="开启后使用本机原生硬编 60fps 共享（免游戏遮挡降帧，关闭则走浏览器原生共享）">
+              <input type="checkbox" id="chk-turbo" />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              <span class="turbo-label">极速</span>
+            </label>
+            <button type="button" class="dc-icon-btn" id="dc-dock-share" title="共享屏幕" aria-label="共享屏幕">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2"/>
+                <line x1="8" y1="21" x2="16" y2="21"/>
+                <line x1="12" y1="17" x2="12" y2="21"/>
+              </svg>
+            </button>
+            <div class="adv-wrap" id="adv-wrap">
+              <button type="button" class="dc-icon-btn" id="btn-adv" title="推流与网络设置" aria-label="推流与网络设置">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+              </button>
+              <div id="adv-pop" class="adv-pop hidden">
+                <div class="adv-pop-title">推流与高级网络设置</div>
+                <div class="adv-row">
+                  <label for="node-select">中转节点（同房成员同步切换）</label>
+                  <select id="node-select" class="ctrl" title="切换中转节点（同房成员需选同一节点）">
+                    <option value="kr">节点: 首尔 30M</option>
+                    <option value="us">节点: 洛杉矶 200M</option>
+                    <option value="us30">节点: 洛杉矶 30M</option>
+                    <option value="uk">节点: 伦敦 500M</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="preset-select">共享画质模式</label>
+                  <select id="preset-select" class="ctrl" title="共享画质模式（自动 GPU 硬编与防卡顿）">
+                    <option value="1080p60" selected>流畅 60fps（推荐 · 1080p）</option>
+                    <option value="1080p30">高清文字 30fps（代码/文档）</option>
+                    <option value="720p60">游戏高负载 720p 60fps（更稳）</option>
+                  </select>
+                </div>
+                <label class="chk" id="audio-wrap" style="padding:4px 0;">
+                  <input type="checkbox" id="chk-audio" checked />
+                  共享屏幕时同时共享系统声音
+                </label>
+                <div class="adv-row">
+                  <label for="mode-select">连接方式</label>
+                  <select id="mode-select" class="ctrl">
+                    <option value="sfu" selected>服务器中转（默认·稳通）</option>
+                    <option value="p2p">P2P 直连（失败自动切中转）</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="transport-select">传输协议</label>
+                  <select id="transport-select" class="ctrl">
+                    <option value="auto" selected>UDP 优先（默认）</option>
+                    <option value="tcp">强制 TCP（UDP 受限时用）</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="codec-select">视频编码</label>
+                  <select id="codec-select" class="ctrl">
+                    <option value="auto" selected>自动（优先 AV1 / 回退 H.264）</option>
+                    <option value="h265">H.265（HEVC GPU 硬编）</option>
+                    <option value="h264">H.264（通用兼容）</option>
+                    <option value="vp9">VP9（软编高清晰）</option>
+                    <option value="av1">AV1（RTX 40/50 硬件编码·省码率）</option>
+                    <option value="vp8">VP8（通用软编）</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="bitrate-select">码率上限</label>
+                  <select id="bitrate-select" class="ctrl">
+                    <option value="auto" selected>自动调节（防突发卡顿）</option>
+                    <option value="4000000">4 Mbps（省流量）</option>
+                    <option value="8000000">8 Mbps（均衡流畅）</option>
+                    <option value="12000000">12 Mbps（高画质）</option>
+                    <option value="20000000">20 Mbps（超清）</option>
+                    <option value="30000000">30 Mbps（高帧超清）</option>
+                    <option value="40000000">40 Mbps（极致无损感）</option>
+                    <option value="50000000">50 Mbps（拉满 · 需 200M/500M 节点）</option>
+                  </select>
+                </div>
+                <div class="adv-row">
+                  <label for="buffer-select">观看防卡缓冲</label>
+                  <select id="buffer-select" class="ctrl">
+                    <option value="auto" selected>均衡低延迟（默认 · 自动防冻）</option>
+                    <option value="smooth">防卡平滑（+400ms · 抗双轮重传）</option>
+                    <option value="cinema">极致防冻（+650ms · 单机/弱网）</option>
+                  </select>
+                </div>
+                <div class="adv-row" style="border-top:1px solid var(--dc-divider);padding-top:10px;margin-top:2px;">
+                  <label>OBS WHIP 推流（直推本房间）</label>
+                  <button type="button" class="btn" id="btn-copy-whip" style="width:100%;font-size:12px;">复制 OBS WHIP 服务器地址</button>
+                  <div id="whip-copy-hint" style="font-size:11px;color:var(--dc-muted);line-height:1.45;margin-top:4px;">OBS 推流服务选「WHIP」，服务器粘贴上述地址，Bearer 令牌填房间密码（需本机运行 TachanShare.exe，免额外端口、支持 AV1/H.265/H.264 与游戏捕获）。</div>
+                </div>
+                <div class="adv-note">默认已启用 GPU 硬编、动态 FlexFEC 抗丢包与观看端平滑缓冲，一般无需手动调整。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 3. Main Video Stage -->
+    <div class="dc-stage-wrap">
+      <header class="dc-stage-header">
+        <div class="dc-stage-header-left">
+          <button type="button" class="dc-icon-btn" id="dc-sidebar-toggle" title="展开/收起频道栏" aria-label="展开/收起频道栏">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#949ba4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+          <strong class="dc-stage-title" id="room-label">TeamA</strong>
+          <span class="dc-stage-node-pill" id="dc-stage-node-pill">首尔 30M</span>
+        </div>
+        <div class="dc-stage-header-right">
+          <button type="button" class="btn btn-primary dc-header-share-btn" id="btn-share">开始共享屏幕</button>
+          <button type="button" class="dc-icon-btn" id="dc-header-copy" title="复制频道邀请链接" aria-label="复制频道邀请链接">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="8.5" cy="7" r="4"/>
+              <line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>
+            </svg>
+          </button>
+          <button type="button" class="dc-icon-btn" id="dc-header-adv" title="推流与网络设置" aria-label="推流与网络设置">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="audio-banner" class="banner hidden">
+        <span>浏览器已拦截自动播放音频，点击右侧按钮启用共享画面声音。</span>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-unlock-audio">启用声音</button>
+        </div>
+      </div>
+      <div id="p2p-banner" class="banner hidden">
+        <span id="p2p-banner-text"></span>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-primary" id="btn-switch-sfu">一键切到 SFU 中转</button>
+          <button type="button" class="btn" id="btn-dismiss-p2p">忽略</button>
+        </div>
+      </div>
+      <div id="room-banner" class="banner err hidden">
+        <span id="room-banner-text"></span>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-primary hidden" id="btn-reconnect-now">立即重连</button>
+          <button type="button" class="btn" id="btn-dismiss-banner">关闭</button>
+        </div>
+      </div>
+      <div id="client-update-banner" class="banner update hidden">
+        <span id="client-update-text"></span>
+        <div class="banner-actions">
+          <button type="button" class="btn btn-primary hidden" id="btn-room-client-update">一键更新</button>
+          <a id="link-room-client-download" class="btn btn-primary hidden" href="/downloads/TachanShare.exe" download="TachanShare.exe" target="_blank" rel="noopener" style="text-decoration:none;">⬇ 下载新版 TachanShare.exe</a>
+          <button type="button" class="btn" id="btn-dismiss-client-update">稍后</button>
+        </div>
+      </div>
+      <div id="stream-switcher" class="stream-switcher hidden" role="toolbar" aria-label="选择观看的共享画面"></div>
+
+      <main class="stage">
+        <div id="empty-state" class="empty-state">
+          <div id="dc-empty-roster" class="dc-empty-roster"></div>
+          <h2 id="empty-title">当前频道还没有人在共享屏幕</h2>
+          <p id="empty-desc">点击下方 <strong>共享屏幕</strong> 即可发起 Go Live 直播，支持服务器中转（SFU）与 ⚡ 极速原生硬编 60fps；多人同时共享时可在上方卡片自由切换焦点或全部同屏。</p>
+          <button type="button" class="btn btn-primary" id="dc-empty-share-btn" style="padding:10px 20px;font-size:14px;font-weight:600;">开始共享屏幕</button>
+        </div>
+        <div id="stream-grid" class="grid hidden"></div>
+      </main>
+
+      <div class="dc-stage-dock" role="toolbar" aria-label="屏幕共享快捷控制栏">
+        <button type="button" class="dc-circle-btn" id="dc-stage-share" title="开始/停止共享屏幕" aria-label="共享屏幕">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+        </button>
+        <button type="button" class="dc-circle-btn" id="dc-stage-turbo" title="切换 ⚡ 极速原生硬编模式" aria-label="切换极速模式">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
+        </button>
+        <button type="button" class="dc-circle-btn active" id="dc-stage-audio" title="共享时同时共享系统音频" aria-label="系统音频开关">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+        </button>
+        <button type="button" class="dc-circle-btn" id="dc-stage-adv" title="推流画质与网络设置" aria-label="高级设置">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button type="button" class="dc-circle-btn hangup" id="dc-stage-leave" title="断开并退出频道" aria-label="退出频道">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
+            <line x1="22" y1="2" x2="15" y2="9"/><polyline points="15 3 15 9 21 9"/>
+          </svg>
+        </button>
       </div>
     </div>
-    <div id="p2p-banner" class="banner hidden">
-      <span id="p2p-banner-text"></span>
-      <div class="banner-actions">
-        <button type="button" class="btn btn-primary" id="btn-switch-sfu">一键切到 SFU 中转</button>
-        <button type="button" class="btn" id="btn-dismiss-p2p">忽略</button>
-      </div>
-    </div>
-    <div id="room-banner" class="banner err hidden">
-      <span id="room-banner-text"></span>
-      <div class="banner-actions">
-        <button type="button" class="btn" id="btn-dismiss-banner">关闭</button>
-      </div>
-    </div>
-    <div id="stream-switcher" class="stream-switcher hidden" role="toolbar" aria-label="选择观看的共享画面"></div>
-
-    <main class="stage">
-      <div id="empty-state" class="empty-state">
-        <h2 id="empty-title">当前房间还没有人在共享屏幕</h2>
-        <p id="empty-desc">点击右上角 <strong>开始共享屏幕</strong> 即可共享。默认采用 <strong>P2P 直连</strong>（国内延迟低、不耗服务器流量）；如遇校园网/跨国打洞失败或多人观看上行吃紧，可直接在顶部切换为 <strong>服务器中转（SFU）</strong>，共享中可无缝切换无需重选窗口。</p>
-      </div>
-      <div id="stream-grid" class="grid hidden"></div>
-    </main>
-
-    <footer class="footer" id="member-bar">
-      <span>在线成员：</span>
-    </footer>
   </section>
 
   <div id="native-picker-modal" class="picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="picker-title">
     <div class="picker-dialog">
       <div class="picker-header">
         <div class="picker-header-left">
-          <h2 class="picker-title" id="picker-title">选择要共享的内容</h2>
+          <h2 class="picker-title" id="picker-title">Go Live · 选择要共享的内容</h2>
           <span class="picker-badge">⚡ 极速 60fps · 原生硬编</span>
         </div>
         <div class="picker-header-actions">
@@ -755,7 +1315,7 @@
         </div>
         <div class="picker-update-actions">
           <button type="button" class="btn btn-primary picker-update-btn" id="picker-btn-update">一键更新</button>
-          <a id="picker-link-download" class="btn picker-update-btn hidden" href="/downloads/TachanShare.exe" download="TachanShare.exe" target="_blank" rel="noopener" style="text-decoration:none;">⬇ 下载新版</a>
+          <a id="picker-link-download" class="btn btn-primary picker-update-btn hidden" href="/downloads/TachanShare.exe" download="TachanShare.exe" target="_blank" rel="noopener" style="text-decoration:none;">⬇ 下载新版</a>
         </div>
       </div>
       <div class="picker-tabs" role="tablist">
@@ -768,14 +1328,22 @@
       </div>
       <div class="picker-body" id="picker-body"></div>
       <div id="picker-inline-err" class="picker-inline-err hidden"></div>
+      <div class="picker-quality-bar">
+        <span class="picker-quality-label">推流画质</span>
+        <div class="picker-quality-pills" id="picker-quality-pills">
+          <button type="button" class="picker-q-pill active" data-preset="1080p60">1080p 60fps</button>
+          <button type="button" class="picker-q-pill" data-preset="1080p30">1080p 30fps</button>
+          <button type="button" class="picker-q-pill" data-preset="720p60">720p 60fps</button>
+        </div>
+      </div>
       <div class="picker-footer">
         <label class="picker-audio-chk">
           <input type="checkbox" id="picker-chk-audio" checked />
           同时共享系统音频
         </label>
         <div class="picker-footer-actions">
-          <button type="button" class="btn" id="picker-btn-cancel">取消</button>
-          <button type="button" class="btn btn-primary" id="picker-btn-confirm" disabled>共享</button>
+          <button type="button" class="btn btn-ghost" id="picker-btn-cancel">取消</button>
+          <button type="button" class="btn btn-primary" id="picker-btn-confirm" disabled>开始直播</button>
         </div>
       </div>
     </div>
@@ -784,7 +1352,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261207-v22";
+      const PAGE_UI_VERSION = "20261208-v24-discord";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -1111,6 +1679,55 @@
         return VALID_CODECS.has(raw) ? raw : "h264";
       }
 
+      const PRESET_ROOMS = ["TeamA", "TeamB", "TeamC", "大厅"];
+      const AVATAR_PALETTE = ["#5865f2", "#3ba55d", "#faa61a", "#ed4245", "#eb459e", "#00b0f4", "#9b59b6", "#1abc9c"];
+      function getAvatarColor(name) {
+        const s = String(name || "G");
+        let h = 0;
+        for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+        return AVATAR_PALETTE[Math.abs(h) % AVATAR_PALETTE.length];
+      }
+      function getAvatarInitial(name) {
+        const s = String(name || "G").trim();
+        return s ? s.slice(0, 1).toUpperCase() : "G";
+      }
+
+      const dcNodeRail = $("dc-node-rail");
+      const dcHeaderNode = $("dc-header-node");
+      const dcStageNodePill = $("dc-stage-node-pill");
+      const dcChannelList = $("dc-channel-list");
+      const dcBtnAddRoom = $("dc-btn-add-room");
+      const dcRailAddRoom = $("dc-rail-add-room");
+      const dcCustomRoomForm = $("dc-custom-room-form");
+      const dcCustomRoomInput = $("dc-custom-room-input");
+      const dcSidebarToggle = $("dc-sidebar-toggle");
+      const dcSidebarCollapse = $("dc-sidebar-collapse");
+      const dcDrawerBackdrop = $("dc-drawer-backdrop");
+      const dcStreamStatusBar = $("dc-stream-status-bar");
+      const dcStreamStatusSub = $("dc-stream-status-sub");
+      const dcStreamSwitchSrc = $("dc-stream-switch-src");
+      const dcStreamStopQuick = $("dc-stream-stop-quick");
+      const dcConnRow1 = $("dc-conn-row1");
+      const dcUserAvatar = $("dc-user-avatar");
+      const dcUserInitial = $("dc-user-initial");
+      const dcUserName = $("dc-user-name");
+      const dcUserSub = $("dc-user-sub");
+      const dcDockShare = $("dc-dock-share");
+      const dcHeaderCopy = $("dc-header-copy");
+      const dcHeaderAdv = $("dc-header-adv");
+      const dcEmptyRoster = $("dc-empty-roster");
+      const dcEmptyShareBtn = $("dc-empty-share-btn");
+      const dcStageShare = $("dc-stage-share");
+      const dcStageTurbo = $("dc-stage-turbo");
+      const dcStageAudio = $("dc-stage-audio");
+      const dcStageAdv = $("dc-stage-adv");
+      const dcStageLeave = $("dc-stage-leave");
+      const pickerQualityPills = $("picker-quality-pills");
+
+      let roomDirectory = { nodes: {}, rooms: [] };
+      let roomDirectoryTimer = null;
+      let isSwitchingRoom = false;
+
       function syncNodeSelection(nid) {
         const firstKey = Object.keys(NODE_META)[0] || "kr";
         const fallback = NODE_META[defaultNodeId] ? defaultNodeId : firstKey;
@@ -1121,7 +1738,10 @@
         if (nodeSelect && Array.from(nodeSelect.options).some((o) => o.value === valid)) {
           nodeSelect.value = valid;
         }
+        if (dcHeaderNode) dcHeaderNode.textContent = currentNodeShort;
+        if (dcStageNodePill) dcStageNodePill.textContent = currentNodeShort;
         localStorage.setItem("sfu_node", valid);
+        renderNodeRail();
       }
 
       async function loadNodesFromApi() {
@@ -1185,7 +1805,252 @@
             ? qNode
             : (NODE_META[currentNode] ? currentNode : (NODE_META[localStorage.getItem("sfu_node")] ? localStorage.getItem("sfu_node") : defaultNodeId));
           syncNodeSelection(desired);
+          renderNodeRail();
         } catch {}
+      }
+
+      function renderNodeRail() {
+        if (!dcNodeRail) return;
+        dcNodeRail.innerHTML = "";
+        const dirNodes = (roomDirectory && roomDirectory.nodes) || {};
+        for (const [nid, meta] of Object.entries(NODE_META)) {
+          const nStat = dirNodes[nid];
+          const pCount = nStat ? Number(nStat.participants || 0) : 0;
+          const pubCount = nStat ? Number(nStat.publishers || 0) : 0;
+          const isOnline = nStat ? !!nStat.ok : true;
+          const isActive = nid === currentNode;
+
+          const wrap = document.createElement("div");
+          wrap.className = "dc-rail-item" + (isActive ? " active" : "") + (pCount > 0 ? " has-users" : "");
+
+          const pill = document.createElement("span");
+          pill.className = "dc-rail-pill";
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dc-rail-btn" + (isOnline ? "" : " node-offline");
+          const mbps = Math.round((Number(meta.maxBitrate) || 10_000_000) / 1_000_000);
+          btn.title = `${meta.label || meta.shortLabel || nid}（上限 ${mbps} Mbps）${pCount > 0 ? ` · ${pCount}人在线` : ""}${pubCount > 0 ? ` · ${pubCount}路直播` : ""}\n点击切换同房节点`;
+          btn.onclick = () => {
+            if (nid !== currentNode) {
+              reconnectWithSettings(nid, currentTransport, true);
+            }
+          };
+
+          const shortEl = document.createElement("span");
+          shortEl.className = "dc-rail-short";
+          const rawShort = String(meta.shortLabel || meta.label || nid).replace(/\s*\d+[MG].*$/i, "").trim();
+          shortEl.textContent = (rawShort || nid).slice(0, 4);
+          btn.appendChild(shortEl);
+
+          if (pubCount > 0) {
+            const badge = document.createElement("span");
+            badge.className = "dc-rail-badge";
+            badge.textContent = String(pubCount);
+            btn.appendChild(badge);
+          } else if (pCount > 0) {
+            const badge = document.createElement("span");
+            badge.className = "dc-rail-badge green";
+            badge.textContent = String(pCount);
+            btn.appendChild(badge);
+          }
+
+          wrap.appendChild(pill);
+          wrap.appendChild(btn);
+          dcNodeRail.appendChild(wrap);
+        }
+      }
+
+      function renderChannelSidebar() {
+        if (!dcChannelList) return;
+        const activeRooms = Array.isArray(roomDirectory && roomDirectory.rooms) ? roomDirectory.rooms : [];
+        const activeMap = new Map(activeRooms.map((r) => [r.room, r]));
+
+        const orderedNames = [];
+        const seen = new Set();
+        for (const name of PRESET_ROOMS) {
+          if (!seen.has(name)) { seen.add(name); orderedNames.push(name); }
+        }
+        if (currentRoomName && !seen.has(currentRoomName)) {
+          seen.add(currentRoomName);
+          orderedNames.push(currentRoomName);
+        }
+        for (const r of activeRooms) {
+          if (r && r.room && !seen.has(r.room)) {
+            seen.add(r.room);
+            orderedNames.push(r.room);
+          }
+        }
+
+        // Preserve persistent #member-bar before clearing #dc-channel-list
+        if (memberBar && memberBar.parentNode === dcChannelList) {
+          memberBar.remove();
+        }
+        dcChannelList.innerHTML = "";
+
+        for (const name of orderedNames) {
+          const isActive = currentRoomName === name && !!room;
+          const info = activeMap.get(name);
+          let pCnt = info ? Number(info.participants || 0) : 0;
+          let pubCnt = info ? Number(info.publishers || 0) : 0;
+
+          if (isActive && room) {
+            const allP = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
+            const presentIds = new Set(allP.map((p) => p.identity));
+            pCnt = allP.filter((p) => {
+              const o = getNativeOwner(p);
+              return !(o && presentIds.has(o));
+            }).length;
+            pubCnt = getAvailableStreams().length;
+          }
+
+          const wrap = document.createElement("div");
+          wrap.className = "dc-channel-wrap";
+
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "dc-channel-row" + (isActive ? " active" : "");
+          row.title = isActive
+            ? `当前所在频道：${name}`
+            : `切换到频道「${name}」${info && info.nodeLabel ? `（当前在 ${info.nodeLabel}）` : ""}`;
+          row.onclick = () => {
+            if (isActive) return;
+            const targetNode = (info && info.node) ? info.node : "auto";
+            switchRoom(name, targetNode);
+          };
+
+          const left = document.createElement("span");
+          left.className = "dc-channel-left";
+          left.innerHTML = `<svg class="dc-channel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "dc-channel-name";
+          nameSpan.textContent = name;
+          left.appendChild(nameSpan);
+
+          const meta = document.createElement("span");
+          meta.className = "dc-channel-meta";
+          if (pubCnt > 0) {
+            const live = document.createElement("span");
+            live.className = "dc-live-pill";
+            live.textContent = "LIVE";
+            meta.appendChild(live);
+          }
+          if (pCnt > 0) {
+            const cnt = document.createElement("span");
+            cnt.className = "dc-ch-cnt";
+            cnt.textContent = String(pCnt);
+            meta.appendChild(cnt);
+          }
+
+          row.appendChild(left);
+          row.appendChild(meta);
+          wrap.appendChild(row);
+          if (isActive && memberBar) {
+            wrap.appendChild(memberBar);
+          }
+          dcChannelList.appendChild(wrap);
+        }
+      }
+
+      async function pollRoomDirectory() {
+        if (!room || !sessionCreds || !sessionCreds.password || document.hidden) return;
+        try {
+          const r = await fetch("/api/rooms", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: sessionCreds.password }),
+          });
+          if (!r.ok) return;
+          const d = await r.json();
+          if (d && typeof d === "object") {
+            roomDirectory = {
+              nodes: d.nodes || {},
+              rooms: Array.isArray(d.rooms) ? d.rooms : [],
+            };
+            renderNodeRail();
+            renderChannelSidebar();
+          }
+        } catch {}
+      }
+
+      function stopRoomDirectoryPolling() {
+        if (roomDirectoryTimer) {
+          clearInterval(roomDirectoryTimer);
+          roomDirectoryTimer = null;
+        }
+      }
+
+      function startRoomDirectoryPolling() {
+        stopRoomDirectoryPolling();
+        pollRoomDirectory();
+        roomDirectoryTimer = setInterval(pollRoomDirectory, 5000);
+      }
+
+      async function switchRoom(targetRoomName, targetNodeId = "auto") {
+        const cleanRoom = String(targetRoomName || "").trim().slice(0, 32);
+        if (!cleanRoom || !sessionCreds || isSwitchingMode || isSwitchingRoom) return;
+        if (cleanRoom === currentRoomName && room) return;
+
+        isSwitchingRoom = true;
+        cancelAutoReconnect();
+        pendingNodeSwitch = null;
+        setShareControlsDisabled(true);
+        setConnUI("切换频道中...", "warn");
+
+        try {
+          if (pickerOpen) closeNativePickerModal(false);
+          if (nativeActive || nativeWokenForPicker) await stopNativeShare(false);
+          if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+          stopRoomDirectoryPolling();
+          isSharing = false;
+          await stopP2PShare(false);
+          await stopSfuShare(false);
+          closeAllInboundP2P();
+          if (room) {
+            const oldRoom = room;
+            room = null;
+            try { await oldRoom.disconnect(); } catch {}
+          }
+          for (const rec of tiles.values()) {
+            clearVideoFromTile(rec);
+            clearAudioFromTile(rec);
+            rec.el.remove();
+          }
+          tiles.clear();
+          pinnedKey = null;
+          ownNativeHelperId = null;
+          viewMode = "single";
+          selectedStreamKey = null;
+          userSelectedStream = false;
+          desiredPubSubs.clear();
+          p2pSharers.clear();
+          tileAudioPrefs.clear();
+          if (streamSwitcher) {
+            streamSwitcher.classList.add("hidden");
+            streamSwitcher.innerHTML = "";
+          }
+          p2pBanner.classList.add("hidden");
+          audioBanner.classList.add("hidden");
+          roomBanner.classList.add("hidden");
+
+          await connectToRoom({
+            name: sessionCreds.name,
+            roomName: cleanRoom,
+            password: sessionCreds.password,
+            nodeId: targetNodeId || "auto",
+            transport: currentTransport,
+            forceNode: false,
+          });
+          if (window.innerWidth <= 860) {
+            roomView.classList.add("sidebar-collapsed");
+          }
+        } catch (err) {
+          showRoomErr("切换频道失败：" + ((err && err.message) ? err.message : String(err)));
+        } finally {
+          isSwitchingRoom = false;
+          setShareControlsDisabled(false);
+          syncShareButtonUI();
+        }
       }
 
       function syncTransportSelection(tr) {
@@ -1227,12 +2092,20 @@
       const pickerBtnUpdate = $("picker-btn-update");
       const pickerLinkDownload = $("picker-link-download");
 
-      btnAdv.onclick = (e) => {
+      const toggleAdvPop = (e) => {
         e.stopPropagation();
         advPop.classList.toggle("hidden");
       };
+      btnAdv.onclick = toggleAdvPop;
+      if (dcHeaderAdv) dcHeaderAdv.onclick = toggleAdvPop;
+      if (dcStageAdv) dcStageAdv.onclick = toggleAdvPop;
       document.addEventListener("click", (e) => {
-        if (!advPop.classList.contains("hidden") && !advWrap.contains(e.target)) {
+        if (
+          !advPop.classList.contains("hidden") &&
+          !advWrap.contains(e.target) &&
+          !(dcHeaderAdv && dcHeaderAdv.contains(e.target)) &&
+          !(dcStageAdv && dcStageAdv.contains(e.target))
+        ) {
           advPop.classList.add("hidden");
         }
       });
@@ -1267,7 +2140,13 @@
       const btnDismissP2p = $("btn-dismiss-p2p");
       const roomBanner = $("room-banner");
       const roomBannerText = $("room-banner-text");
+      const btnReconnectNow = $("btn-reconnect-now");
       const btnDismissBanner = $("btn-dismiss-banner");
+      const clientUpdateBanner = $("client-update-banner");
+      const clientUpdateText = $("client-update-text");
+      const btnRoomClientUpdate = $("btn-room-client-update");
+      const linkRoomClientDownload = $("link-room-client-download");
+      const btnDismissClientUpdate = $("btn-dismiss-client-update");
       const streamSwitcher = $("stream-switcher");
       const emptyState = $("empty-state");
       const emptyTitle = $("empty-title");
@@ -1371,6 +2250,11 @@
         modeSelect.classList.add("hidden");
         btnShare.classList.add("hidden");
         if (turboWrap) turboWrap.classList.add("hidden");
+        if (dcDockShare) dcDockShare.classList.add("hidden");
+        if (dcStageShare) dcStageShare.classList.add("hidden");
+        if (dcStageTurbo) dcStageTurbo.classList.add("hidden");
+        if (dcStageAudio) dcStageAudio.classList.add("hidden");
+        if (dcEmptyShareBtn) dcEmptyShareBtn.classList.add("hidden");
         presetSelect.classList.add("hidden");
         codecSelect.classList.add("hidden");
         bitrateSelect.classList.add("hidden");
@@ -1390,6 +2274,21 @@
       let currentRoomName = "";
       let isSharing = false;
       let isSwitchingMode = false;
+      let manualDisconnect = false;
+      let autoReconnectTimer = null;
+      let autoReconnectAttempt = 0;
+      let autoReconnecting = false;
+      let reconnectEpoch = 0;
+      let autoReconnectResumeCtx = null;
+      const AUTO_RECONNECT_DELAYS = [1500, 3000, 5000, 8000, 12000, 15000];
+      const MAX_AUTO_RECONNECT_ATTEMPTS = 8;
+      let pendingNodeSwitch = null; // { node, by, broadcast }
+      let roomClientUpdateTarget = null;
+      let roomClientUpdating = false;
+      let roomClientUpdateDismissedSha = "";
+      let roomClientUpdateHideTimer = null;
+      let roomClientUpdateCheckedForShare = false;
+      let lastServerClientSha = "";
       let localShareMode = null; // null | "p2p" | "sfu"
       let localMediaStream = null;
       let localSfuPubs = [];
@@ -1622,14 +2521,39 @@
         return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
       }
 
-      function showRoomErr(msg) {
+      function showRoomErr(msg, opts = null) {
         roomBannerText.textContent = msg;
         roomBanner.classList.remove("hidden");
+        if (btnReconnectNow) {
+          if (opts && opts.showReconnectBtn) {
+            btnReconnectNow.textContent = opts.reconnectLabel || "立即重连";
+            btnReconnectNow.classList.remove("hidden");
+          } else {
+            btnReconnectNow.classList.add("hidden");
+          }
+        }
+      }
+
+      function cancelAutoReconnect() {
+        reconnectEpoch++;
+        if (autoReconnectTimer) {
+          clearTimeout(autoReconnectTimer);
+          autoReconnectTimer = null;
+        }
+        autoReconnectAttempt = 0;
+        autoReconnecting = false;
+        autoReconnectResumeCtx = null;
+        if (btnReconnectNow) btnReconnectNow.classList.add("hidden");
       }
 
       function setConnUI(stateText, dotClass) {
         connState.textContent = stateText;
         connDot.className = "dot " + (dotClass || "");
+        if (dcConnRow1) {
+          dcConnRow1.classList.remove("warn", "err");
+          if (dotClass === "warn") dcConnRow1.classList.add("warn");
+          else if (dotClass === "err") dcConnRow1.classList.add("err");
+        }
       }
 
       function refreshP2pFallbackBanner() {
@@ -2012,7 +2936,16 @@
       }
 
       function isOwnNativeHelper(participant) {
-        return !!(room && room.localParticipant && getNativeOwner(participant) === room.localParticipant.identity);
+        if (!room || !room.localParticipant) return false;
+        const owner = getNativeOwner(participant);
+        if (!owner) return false;
+        if (owner === room.localParticipant.identity) return true;
+        return !!(
+          nativeActive &&
+          window.__lastNativeStartCfg &&
+          window.__lastNativeStartCfg.ownerIdentity &&
+          owner === window.__lastNativeStartCfg.ownerIdentity
+        );
       }
 
       function syncOwnNativeSubscription(participant) {
@@ -2080,32 +3013,58 @@
           const owner = getNativeOwner(p);
           return !(owner && presentIds.has(owner));
         });
-        memberBar.innerHTML = `<span>在线成员 (${visible.length})：</span>`;
+        memberBar.innerHTML = "";
+        if (dcEmptyRoster) dcEmptyRoster.innerHTML = "";
+
         for (const p of visible) {
-          const item = document.createElement("span");
-          item.className = "member";
+          const displayName = p.name || p.identity;
           const isMe = p.identity === room.localParticipant.identity;
           const helper = helperByOwner.get(p.identity);
           const st = streamByOwnerOrId.get(p.identity) || (helper ? streamByOwnerOrId.get(helper.identity) : null);
           const tile = tiles.get(p.identity) || (helper ? tiles.get(helper.identity) : null);
           const hasHelperShare = !!(helper && (tile || helper.trackPublications.size > 0));
-          item.textContent = (p.name || p.identity) + (isMe ? " (你)" : "");
-          if (hasHelperShare || (isMe && nativeActive) || (st && st.isNative)) {
-            const tag = document.createElement("span");
-            tag.className = "live sfu";
-            tag.textContent = "⚡ 极速共享";
-            item.appendChild(tag);
-          } else if (st) {
-            const tag = document.createElement("span");
-            tag.className = "live" + (st.mode === "sfu" ? " sfu" : "");
-            tag.textContent = st.mode === "p2p" ? "P2P 共享" : "SFU 共享";
-            item.appendChild(tag);
-          } else if (tile) {
-            const tag = document.createElement("span");
-            tag.className = "live" + (tile.mode === "sfu" ? " sfu" : "");
-            tag.textContent = tile.mode === "p2p" ? "P2P 共享" : "SFU 共享";
-            item.appendChild(tag);
+          const isNativeShare = !!(hasHelperShare || (isMe && nativeActive) || (st && st.isNative));
+          const isLive = !!(isNativeShare || st || tile);
+
+          const item = document.createElement("div");
+          item.className = "member";
+
+          const left = document.createElement("div");
+          left.className = "dc-member-left";
+
+          const avatar = document.createElement("div");
+          avatar.className = "dc-avatar";
+          avatar.style.background = getAvatarColor(displayName);
+          avatar.textContent = getAvatarInitial(displayName);
+          const avDot = document.createElement("span");
+          avDot.className = "dc-avatar-dot";
+          avatar.appendChild(avDot);
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "dc-member-name";
+          nameSpan.textContent = displayName + (isMe ? " (你)" : "");
+
+          left.appendChild(avatar);
+          left.appendChild(nameSpan);
+          item.appendChild(left);
+
+          if (isLive) {
+            const tags = document.createElement("span");
+            tags.className = "dc-member-tags";
+            if (isNativeShare) {
+              const tTag = document.createElement("span");
+              tTag.className = "dc-turbo-chip";
+              tTag.textContent = "⚡";
+              tTag.title = "极速硬编共享";
+              tags.appendChild(tTag);
+            }
+            const livePill = document.createElement("span");
+            livePill.className = "dc-live-pill";
+            livePill.textContent = "LIVE";
+            tags.appendChild(livePill);
+            item.appendChild(tags);
           }
+
           if (st) {
             const watching = isStreamWanted(st.key);
             item.classList.add("clickable");
@@ -2114,7 +3073,23 @@
             item.onclick = () => selectStreamToWatch(st.key);
           }
           memberBar.appendChild(item);
+
+          if (dcEmptyRoster) {
+            const card = document.createElement("div");
+            card.className = "dc-roster-card" + (isMe ? " me" : "");
+            const bigAv = document.createElement("div");
+            bigAv.className = "dc-avatar xl";
+            bigAv.style.background = getAvatarColor(displayName);
+            bigAv.textContent = getAvatarInitial(displayName);
+            const namePill = document.createElement("div");
+            namePill.className = "dc-roster-name";
+            namePill.textContent = displayName + (isMe ? " (你)" : "");
+            card.appendChild(bigAv);
+            card.appendChild(namePill);
+            dcEmptyRoster.appendChild(card);
+          }
         }
+        renderChannelSidebar();
       }
 
       function setTileModeBadge(rec, mode) {
@@ -3021,10 +3996,14 @@
           });
         } else if (msg.t === "node-switch") {
           const target = typeof msg.node === "string" ? msg.node.toLowerCase() : "";
-          if (target && NODE_META[target] && target !== currentNode && !isSwitchingMode) {
+          if (target && NODE_META[target]) {
             const who = msg.by || participant.name || "房间成员";
-            showRoomErr(`${who} 已将房间切换至「${NODE_META[target].shortLabel}」节点，正在同步跟随...`);
-            reconnectWithSettings(target, currentTransport, false);
+            if (isSwitchingMode) {
+              pendingNodeSwitch = { node: target, by: who, broadcast: false };
+            } else if (target !== currentNode) {
+              showRoomErr(`${who} 已将房间切换至「${NODE_META[target].shortLabel}」节点，正在同步跟随...`);
+              reconnectWithSettings(target, currentTransport, false);
+            }
           }
         }
       }
@@ -3650,6 +4629,9 @@
 
       function setShareControlsDisabled(disabled) {
         btnShare.disabled = disabled;
+        if (dcDockShare) dcDockShare.disabled = disabled;
+        if (dcStageShare) dcStageShare.disabled = disabled;
+        if (dcEmptyShareBtn) dcEmptyShareBtn.disabled = disabled;
         nodeSelect.disabled = disabled;
         transportSelect.disabled = disabled;
         modeSelect.disabled = disabled;
@@ -3681,6 +4663,7 @@
         } finally {
           isSwitchingMode = false;
           setShareControlsDisabled(false);
+          flushPendingNodeSwitch();
         }
       }
 
@@ -3732,6 +4715,7 @@
         } finally {
           isSwitchingMode = false;
           setShareControlsDisabled(false);
+          flushPendingNodeSwitch();
         }
       }
 
@@ -3761,6 +4745,7 @@
         } finally {
           isSwitchingMode = false;
           setShareControlsDisabled(false);
+          flushPendingNodeSwitch();
         }
       }
 
@@ -3779,25 +4764,69 @@
       const pickerSources = { monitors: [], windows: [] };
       const pickerSelected = { monitors: null, windows: null };
 
+      function syncAudioButtonUI() {
+        const on = !!(chkAudio && chkAudio.checked);
+        if (dcStageAudio) {
+          dcStageAudio.classList.toggle("active", on);
+          dcStageAudio.classList.toggle("muted-warn", !on);
+          dcStageAudio.title = on ? "共享屏幕时同时共享系统音频（已开启）" : "共享屏幕时同时共享系统音频（已关闭）";
+        }
+      }
+
       function setTurboEnabled(enabled, save = true) {
         const on = !!enabled;
         if (chkTurbo) chkTurbo.checked = on;
         if (turboWrap) turboWrap.classList.toggle("active", on);
+        if (dcStageTurbo) {
+          dcStageTurbo.classList.toggle("active", on);
+          dcStageTurbo.title = on ? "⚡ 极速原生硬编已开启（点击切回浏览器共享）" : "⚡ 极速原生硬编未开启（点击启用）";
+        }
         if (save) localStorage.setItem("share_turbo_mode", on ? "1" : "0");
+        if (dcUserSub && !nativeActive && !isSharing) {
+          dcUserSub.textContent = on ? "极速硬编待命" : "仅看屏模式";
+        }
       }
 
       function syncShareButtonUI() {
+        const sharingNow = !!(nativeActive || isSharing);
         if (nativeActive) {
           btnShare.textContent = nativeFpsLabel
             ? `停止共享 (极速 ${nativeFpsLabel})`
             : "停止共享 (极速 60fps)";
-          btnShare.className = "btn btn-danger";
+          btnShare.className = "btn btn-danger dc-header-share-btn";
         } else if (isSharing) {
           btnShare.textContent = "停止共享";
-          btnShare.className = "btn btn-danger";
+          btnShare.className = "btn btn-danger dc-header-share-btn";
         } else {
           btnShare.textContent = "开始共享屏幕";
-          btnShare.className = "btn btn-primary";
+          btnShare.className = "btn btn-primary dc-header-share-btn";
+        }
+        if (dcDockShare) {
+          dcDockShare.classList.toggle("active", sharingNow);
+          dcDockShare.title = sharingNow ? "停止共享屏幕" : "开始共享屏幕";
+        }
+        if (dcStageShare) {
+          dcStageShare.classList.toggle("active", sharingNow);
+          dcStageShare.title = sharingNow ? "停止共享屏幕" : "开始共享屏幕";
+        }
+        if (dcEmptyShareBtn) {
+          dcEmptyShareBtn.textContent = sharingNow ? "停止共享屏幕" : "开始共享屏幕";
+          dcEmptyShareBtn.className = sharingNow ? "btn btn-danger" : "btn btn-primary";
+        }
+        if (dcStreamStatusBar) dcStreamStatusBar.classList.toggle("hidden", !sharingNow);
+        if (dcStreamSwitchSrc) dcStreamSwitchSrc.classList.toggle("hidden", !nativeActive);
+        if (dcStreamStatusSub && sharingNow) {
+          dcStreamStatusSub.textContent = nativeActive
+            ? `⚡ 极速硬编 ${nativeFpsLabel || "60fps"}`
+            : `${localShareMode === "p2p" ? "P2P 直连" : "SFU 中转"}共享中`;
+        }
+        if (dcUserSub) {
+          if (nativeActive) dcUserSub.textContent = `⚡ 正在共享 (${nativeFpsLabel || "60fps"})`;
+          else if (isSharing) dcUserSub.textContent = "正在共享屏幕";
+          else dcUserSub.textContent = (chkTurbo && chkTurbo.checked) ? "极速硬编待命" : "仅看屏模式";
+        }
+        if (typeof renderChannelSidebar === "function" && room) {
+          renderChannelSidebar();
         }
       }
 
@@ -3844,6 +4873,10 @@
             nativeStartGraceUntil = 0;
             nativeActive = true;
             nativeFpsLabel = (st.fps && st.fps > 0) ? `${Math.round(st.fps)}fps` : (nativeFpsLabel || "60fps");
+            if (!roomClientUpdateCheckedForShare) {
+              roomClientUpdateCheckedForShare = true;
+              checkRoomClientUpdate(false, st);
+            }
             if (ownNativeHelperId && tiles.has(ownNativeHelperId)) {
               const orec = tiles.get(ownNativeHelperId);
               const mbpsStr = st.kbps ? `${(st.kbps / 1000).toFixed(2)} Mbps` : "";
@@ -3853,6 +4886,10 @@
                 orec.statsEl.textContent = txt;
                 orec.statsEl.classList.toggle("warn", !!st.lim);
               }
+            }
+            if (dcStreamStatusSub) {
+              const mbpsStr = st.kbps ? `${(st.kbps / 1000).toFixed(1)}M` : "";
+              dcStreamStatusSub.textContent = [st.res, nativeFpsLabel, mbpsStr].filter(Boolean).join(" · ") || "⚡ 极速硬编推流中";
             }
             syncShareButtonUI();
           } else if (st && !st.running && st.lastError) {
@@ -3896,6 +4933,7 @@
         nativeWokenForPicker = false;
         nativeStartGraceUntil = 0;
         nativeFpsLabel = "";
+        roomClientUpdateCheckedForShare = false;
         syncShareButtonUI();
         if (!shouldExit) return;
         if (useBeacon) {
@@ -3963,10 +5001,189 @@
           const r = await fetch("/api/client-version", { signal: ctrl.signal, cache: "no-store" });
           clearTimeout(tid);
           if (!r.ok) return null;
-          return await r.json();
+          const d = await r.json();
+          if (d && d.sha256) lastServerClientSha = String(d.sha256).toLowerCase();
+          return d;
         } catch {
           return null;
         }
+      }
+
+      async function performClientSelfUpdate(targetUpdate, onStageText) {
+        const expectedSha = String((targetUpdate && targetUpdate.sha256) || "").toLowerCase();
+        const shortHash = (targetUpdate && targetUpdate.shortHash) || expectedSha.slice(0, 8);
+        if (!expectedSha || expectedSha.length !== 64) {
+          throw new Error("无效的版本校验值");
+        }
+        if (onStageText) onStageText("正在下载并校验新版插件...");
+        const r = await fetch(NATIVE_API + "/api/self-update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            server: location.origin,
+            url: (targetUpdate && targetUpdate.url) || "/downloads/TachanShare.exe",
+            sha256: expectedSha,
+          }),
+        });
+        let respData = null;
+        try { respData = await r.json(); } catch {}
+        if (!r.ok || (respData && respData.ok === false)) {
+          throw new Error((respData && respData.error) || `HTTP ${r.status}`);
+        }
+        if (onStageText) onStageText("校验通过，正在重启插件...");
+        const deadline = Date.now() + 12000;
+        let updated = false;
+        while (Date.now() < deadline) {
+          await new Promise((res) => setTimeout(res, 350));
+          const st = await queryNativeStatus();
+          if (st && st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
+            updated = true;
+            break;
+          }
+        }
+        if (!updated) {
+          throw new Error("新插件重启超时，请检查或手动覆盖 TachanShare.exe");
+        }
+        return { expectedSha, shortHash };
+      }
+
+      function hideRoomClientUpdateBanner(force = false) {
+        if (roomClientUpdating && !force) return;
+        if (roomClientUpdateHideTimer) { clearTimeout(roomClientUpdateHideTimer); roomClientUpdateHideTimer = null; }
+        roomClientUpdateTarget = null;
+        if (clientUpdateBanner) clientUpdateBanner.classList.add("hidden");
+        if (btnRoomClientUpdate) {
+          btnRoomClientUpdate.classList.add("hidden");
+          btnRoomClientUpdate.disabled = false;
+          btnRoomClientUpdate.textContent = "一键更新";
+        }
+        if (linkRoomClientDownload) linkRoomClientDownload.classList.add("hidden");
+      }
+
+      function renderRoomClientUpdateBanner(serverVer, localSt, forceShow = false) {
+        if (!clientUpdateBanner || roomClientUpdating) return;
+        if (!serverVer || !serverVer.available || !serverVer.sha256 || !localSt) {
+          hideRoomClientUpdateBanner();
+          return;
+        }
+        const remoteSha = String(serverVer.sha256).toLowerCase();
+        const localSha = localSt.exeSha256 ? String(localSt.exeSha256).toLowerCase() : "";
+        if (localSha && localSha === remoteSha) {
+          hideRoomClientUpdateBanner();
+          return;
+        }
+        if (!forceShow && roomClientUpdateDismissedSha === remoteSha) {
+          return;
+        }
+        if (roomClientUpdateHideTimer) { clearTimeout(roomClientUpdateHideTimer); roomClientUpdateHideTimer = null; }
+        const shortHash = serverVer.shortHash || remoteSha.slice(0, 8);
+        if (linkRoomClientDownload) {
+          linkRoomClientDownload.href = serverVer.url || "/downloads/TachanShare.exe";
+          linkRoomClientDownload.download = "TachanShare.exe";
+        }
+        clientUpdateBanner.classList.remove("hidden");
+        if (localSt.selfUpdate) {
+          roomClientUpdateTarget = serverVer;
+          if (clientUpdateText) {
+            clientUpdateText.textContent = nativeActive
+              ? `发现新版极速插件 (${shortHash})，含断连自动重连与 FlexFEC 抗丢包优化；点击右侧将先暂停共享并原地升级。`
+              : `发现新版极速插件 (${shortHash})，含断连自动重连与 FlexFEC 抗丢包优化，点击即可原地更新。`;
+          }
+          if (btnRoomClientUpdate) {
+            btnRoomClientUpdate.classList.remove("hidden");
+            btnRoomClientUpdate.disabled = false;
+            btnRoomClientUpdate.textContent = nativeActive ? "停止并一键更新" : "一键更新";
+          }
+          if (linkRoomClientDownload) linkRoomClientDownload.classList.add("hidden");
+        } else {
+          roomClientUpdateTarget = null;
+          if (clientUpdateText) {
+            clientUpdateText.textContent = `当前运行的极速插件版本过旧（缺少 FlexFEC 抗丢包与断连重连），请下载新版 (${shortHash}) 覆盖原 TachanShare.exe 后重启（覆盖一次后即支持网页一键更新）。`;
+          }
+          if (btnRoomClientUpdate) btnRoomClientUpdate.classList.add("hidden");
+          if (linkRoomClientDownload) {
+            linkRoomClientDownload.textContent = "⬇ 下载新版 TachanShare.exe";
+            linkRoomClientDownload.classList.remove("hidden");
+          }
+        }
+      }
+
+      async function checkRoomClientUpdate(forceShow = false, preloadedLocalSt = null) {
+        if (!clientUpdateBanner || roomClientUpdating) return;
+        const [serverVer, localSt] = await Promise.all([
+          fetchServerClientVersion(),
+          preloadedLocalSt ? Promise.resolve(preloadedLocalSt) : queryNativeStatus(),
+        ]);
+        if (!room || roomClientUpdating) return;
+        renderRoomClientUpdateBanner(serverVer, localSt, forceShow);
+      }
+
+      async function triggerRoomClientSelfUpdate() {
+        if (!roomClientUpdateTarget || roomClientUpdating) return;
+        const targetUpdate = roomClientUpdateTarget;
+        const expectedSha = String(targetUpdate.sha256 || "").toLowerCase();
+        const shortHash = targetUpdate.shortHash || expectedSha.slice(0, 8);
+        const wasSharingNative = nativeActive;
+
+        roomClientUpdating = true;
+        if (roomClientUpdateHideTimer) { clearTimeout(roomClientUpdateHideTimer); roomClientUpdateHideTimer = null; }
+        if (btnRoomClientUpdate) {
+          btnRoomClientUpdate.disabled = true;
+          btnRoomClientUpdate.textContent = "更新中...";
+        }
+        if (linkRoomClientDownload) linkRoomClientDownload.classList.add("hidden");
+
+        try {
+          if (wasSharingNative) {
+            stopNativeHeartbeat();
+            nativeActive = false;
+            nativeWokenForPicker = false;
+            nativeStartGraceUntil = 0;
+            nativeFpsLabel = "";
+            roomClientUpdateCheckedForShare = false;
+            syncShareButtonUI();
+          }
+          await performClientSelfUpdate(targetUpdate, (msg) => {
+            if (clientUpdateText) clientUpdateText.textContent = msg;
+          });
+          roomClientUpdateTarget = null;
+          roomClientUpdating = false;
+          if (clientUpdateText) {
+            clientUpdateText.textContent = wasSharingNative
+              ? `✓ 极速插件已更新到最新版 (${shortHash})，可重新点击「开始共享屏幕」`
+              : `✓ 极速插件已更新到最新版 (${shortHash})`;
+          }
+          if (btnRoomClientUpdate) btnRoomClientUpdate.classList.add("hidden");
+          if (linkRoomClientDownload) linkRoomClientDownload.classList.add("hidden");
+          roomClientUpdateHideTimer = setTimeout(() => {
+            if (!roomClientUpdating) hideRoomClientUpdateBanner();
+          }, 3500);
+        } catch (err) {
+          roomClientUpdating = false;
+          if (clientUpdateText) {
+            clientUpdateText.textContent = `插件自动更新失败（${(err && err.message) ? err.message : String(err)}），可重试或手动下载覆盖 (${shortHash})`;
+          }
+          if (btnRoomClientUpdate) {
+            btnRoomClientUpdate.classList.remove("hidden");
+            btnRoomClientUpdate.disabled = false;
+            btnRoomClientUpdate.textContent = "重试更新";
+          }
+          if (linkRoomClientDownload) {
+            linkRoomClientDownload.textContent = "⬇ 下载新版 TachanShare.exe";
+            linkRoomClientDownload.classList.remove("hidden");
+          }
+        }
+      }
+
+      if (btnRoomClientUpdate) btnRoomClientUpdate.onclick = () => triggerRoomClientSelfUpdate();
+      if (btnDismissClientUpdate) {
+        btnDismissClientUpdate.onclick = () => {
+          const sha = (roomClientUpdateTarget && roomClientUpdateTarget.sha256)
+            ? String(roomClientUpdateTarget.sha256).toLowerCase()
+            : lastServerClientSha;
+          if (sha) roomClientUpdateDismissedSha = sha;
+          hideRoomClientUpdateBanner(true);
+        };
       }
 
       async function checkNativeClientUpdate(token) {
@@ -3978,14 +5195,17 @@
         if (!pickerOpen || token !== pickerLoadToken || pickerUpdating) return;
         if (!serverVer || !serverVer.available || !serverVer.sha256) {
           hidePickerUpdateBar();
+          hideRoomClientUpdateBanner();
           return;
         }
         const remoteSha = String(serverVer.sha256).toLowerCase();
         const localSha = (localSt && localSt.exeSha256) ? String(localSt.exeSha256).toLowerCase() : "";
         if (localSha && localSha === remoteSha) {
           hidePickerUpdateBar();
+          hideRoomClientUpdateBanner();
           return;
         }
+        renderRoomClientUpdateBanner(serverVer, localSt, false);
         if (pickerUpdateHideTimer) { clearTimeout(pickerUpdateHideTimer); pickerUpdateHideTimer = null; }
         const shortHash = serverVer.shortHash || remoteSha.slice(0, 8);
         if (pickerLinkDownload) {
@@ -3997,7 +5217,7 @@
         if (localSt && localSt.selfUpdate) {
           pendingClientUpdate = serverVer;
           if (pickerUpdateText) {
-            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，点击即可原地更新`;
+            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，含断连自动重连与 FlexFEC 抗丢包优化，点击即可原地更新`;
           }
           if (pickerBtnUpdate) {
             pickerBtnUpdate.classList.remove("hidden");
@@ -4008,7 +5228,7 @@
         } else {
           pendingClientUpdate = null;
           if (pickerUpdateText) {
-            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，当前旧版需最后手动覆盖一次，之后即可网页一键更新`;
+            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，当前旧版缺少 FlexFEC 与自动重连，请手动下载覆盖一次后即可网页一键更新`;
           }
           if (pickerBtnUpdate) pickerBtnUpdate.classList.add("hidden");
           if (pickerLinkDownload) {
@@ -4029,7 +5249,6 @@
         showPickerInlineErr("");
         if (pickerUpdateHideTimer) { clearTimeout(pickerUpdateHideTimer); pickerUpdateHideTimer = null; }
         if (pickerUpdateDot) pickerUpdateDot.className = "dot warn";
-        if (pickerUpdateText) pickerUpdateText.textContent = "正在下载并校验新版插件...";
         if (pickerBtnUpdate) {
           pickerBtnUpdate.disabled = true;
           pickerBtnUpdate.textContent = "更新中...";
@@ -4037,38 +5256,13 @@
         if (pickerLinkDownload) pickerLinkDownload.classList.add("hidden");
 
         try {
-          const r = await fetch(NATIVE_API + "/api/self-update", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              server: location.origin,
-              url: targetUpdate.url || "/downloads/TachanShare.exe",
-              sha256: expectedSha,
-            }),
+          await performClientSelfUpdate(targetUpdate, (msg) => {
+            if (pickerUpdateText) pickerUpdateText.textContent = msg;
           });
-          let respData = null;
-          try { respData = await r.json(); } catch {}
-          if (!r.ok || (respData && respData.ok === false)) {
-            throw new Error((respData && respData.error) || `HTTP ${r.status}`);
-          }
-
-          if (pickerUpdateText) pickerUpdateText.textContent = "校验通过，正在重启插件...";
-          const deadline = Date.now() + 12000;
-          let updated = false;
-          while (Date.now() < deadline) {
-            await new Promise((res) => setTimeout(res, 350));
-            const st = await queryNativeStatus();
-            if (st && st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
-              updated = true;
-              break;
-            }
-          }
-          if (!updated) {
-            throw new Error("新插件重启超时，请检查或手动覆盖 TachanShare.exe");
-          }
 
           pendingClientUpdate = null;
           pickerUpdating = false;
+          hideRoomClientUpdateBanner(true);
           if (pickerUpdateDot) pickerUpdateDot.className = "dot ok";
           if (pickerUpdateText) pickerUpdateText.textContent = `✓ 已更新到最新版 (${shortHash})`;
           if (pickerBtnUpdate) pickerBtnUpdate.classList.add("hidden");
@@ -4436,6 +5630,26 @@
         }
       }
 
+      function syncPickerQualityPills() {
+        if (!pickerQualityPills || !presetSelect) return;
+        const cur = presetSelect.value;
+        for (const btn of pickerQualityPills.querySelectorAll("[data-preset]")) {
+          btn.classList.toggle("active", btn.dataset.preset === cur);
+        }
+      }
+
+      if (pickerQualityPills) {
+        pickerQualityPills.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-preset]");
+          if (!btn) return;
+          const val = btn.dataset.preset;
+          if (!PRESETS[val]) return;
+          presetSelect.value = val;
+          syncPickerQualityPills();
+          applyPresetLive(val);
+        });
+      }
+
       function openNativePickerModal() {
         if (!room || !sessionCreds) return;
         pickerOpen = true;
@@ -4443,7 +5657,8 @@
         showPickerInlineErr("");
         hidePickerUpdateBar(true);
         if (pickerChkAudio) pickerChkAudio.checked = chkAudio.checked;
-        pickerBtnConfirm.textContent = "共享";
+        syncPickerQualityPills();
+        pickerBtnConfirm.textContent = "开始直播";
         pickerActiveTab = "monitors";
         pickerTabMonitors.classList.add("active");
         pickerTabMonitors.setAttribute("aria-selected", "true");
@@ -4524,6 +5739,7 @@
           nativeWokenForPicker = false;
           nativeActive = true;
           nativeEverRunning = false;
+          roomClientUpdateCheckedForShare = false;
           nativeFpsLabel = cfg.fps === 30 ? "30fps" : "60fps";
           nativeStartGraceUntil = Date.now() + 22000;
           closeNativePickerModal(false);
@@ -4533,7 +5749,7 @@
           showPickerInlineErr("启动极速共享失败：" + ((err && err.message) ? err.message : String(err)));
         } finally {
           pickerStarting = false;
-          pickerBtnConfirm.textContent = "共享";
+          pickerBtnConfirm.textContent = "开始直播";
           updatePickerConfirmState();
         }
       }
@@ -4644,11 +5860,13 @@
 
       chkAudio.addEventListener("change", () => {
         if (pickerChkAudio) pickerChkAudio.checked = chkAudio.checked;
+        syncAudioButtonUI();
         if (nativeActive && !isSwitchingMode) scheduleNativeLiveUpdate();
       });
       if (pickerChkAudio) {
         pickerChkAudio.addEventListener("change", () => {
           chkAudio.checked = pickerChkAudio.checked;
+          syncAudioButtonUI();
         });
       }
 
@@ -4667,6 +5885,9 @@
 
       const handleNativePageExit = (ev) => {
         if (ev && ev.persisted) return;
+        manualDisconnect = true;
+        cancelAutoReconnect();
+        pendingNodeSwitch = null;
         if (nativeActive || nativeWokenForPicker) stopNativeShare(true);
         if (room) {
           try { room.disconnect(); } catch {}
@@ -4687,7 +5908,64 @@
       };
       modeSelect.onchange = () => switchShareMode(modeSelect.value === "sfu" ? "sfu" : "p2p");
       btnSwitchSfu.onclick = () => switchShareMode("sfu");
-      presetSelect.onchange = () => applyPresetLive(presetSelect.value);
+      presetSelect.onchange = () => {
+        syncPickerQualityPills();
+        applyPresetLive(presetSelect.value);
+      };
+      if (dcDockShare) dcDockShare.onclick = () => btnShare.click();
+      if (dcStageShare) dcStageShare.onclick = () => btnShare.click();
+      if (dcEmptyShareBtn) dcEmptyShareBtn.onclick = () => btnShare.click();
+      if (dcStreamStopQuick) dcStreamStopQuick.onclick = () => { if (nativeActive || isSharing) btnShare.click(); };
+      if (dcStreamSwitchSrc) dcStreamSwitchSrc.onclick = () => { if (nativeActive) openNativePickerModal(); };
+      if (dcStageTurbo && chkTurbo) {
+        dcStageTurbo.onclick = () => {
+          chkTurbo.checked = !chkTurbo.checked;
+          chkTurbo.dispatchEvent(new Event("change"));
+        };
+      }
+      if (dcStageAudio && chkAudio) {
+        dcStageAudio.onclick = () => {
+          chkAudio.checked = !chkAudio.checked;
+          chkAudio.dispatchEvent(new Event("change"));
+        };
+      }
+      if (dcStageLeave) dcStageLeave.onclick = () => leaveRoom();
+      if (dcHeaderCopy) dcHeaderCopy.onclick = () => btnCopy.click();
+
+      const toggleSidebarCollapsed = () => {
+        if (roomView) roomView.classList.toggle("sidebar-collapsed");
+      };
+      if (dcSidebarToggle) dcSidebarToggle.onclick = toggleSidebarCollapsed;
+      if (dcSidebarCollapse) dcSidebarCollapse.onclick = toggleSidebarCollapsed;
+      if (dcDrawerBackdrop) dcDrawerBackdrop.onclick = () => {
+        if (roomView) roomView.classList.add("sidebar-collapsed");
+      };
+      const openCustomRoomForm = () => {
+        if (roomView && roomView.classList.contains("sidebar-collapsed")) {
+          roomView.classList.remove("sidebar-collapsed");
+        }
+        if (dcCustomRoomForm) {
+          dcCustomRoomForm.classList.remove("hidden");
+          if (dcCustomRoomInput) {
+            dcCustomRoomInput.value = "";
+            dcCustomRoomInput.focus();
+          }
+        }
+      };
+      if (dcBtnAddRoom) dcBtnAddRoom.onclick = openCustomRoomForm;
+      if (dcRailAddRoom) dcRailAddRoom.onclick = openCustomRoomForm;
+      if (dcCustomRoomForm) {
+        dcCustomRoomForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const val = (dcCustomRoomInput && dcCustomRoomInput.value || "").trim();
+          if (!val) return;
+          dcCustomRoomForm.classList.add("hidden");
+          if (dcCustomRoomInput) dcCustomRoomInput.value = "";
+          switchRoom(val, "auto");
+        });
+      }
+      syncAudioButtonUI();
+      setTurboEnabled(!!(chkTurbo && chkTurbo.checked), false);
       codecSelect.onchange = () => switchCodecLive(codecSelect.value);
       bitrateSelect.onchange = () => {
         localStorage.setItem("sfu_bitrate", bitrateSelect.value);
@@ -4712,14 +5990,32 @@
         const url = `${location.origin}/?room=${encodeURIComponent(currentRoomName)}&node=${encodeURIComponent(currentNode)}`;
         try {
           await navigator.clipboard.writeText(url);
-          btnCopy.textContent = "已复制链接";
-          setTimeout(() => { btnCopy.textContent = "复制链接"; }, 1800);
+          btnCopy.classList.add("active");
+          btnCopy.title = "✓ 已复制频道邀请链接";
+          if (dcHeaderCopy) {
+            dcHeaderCopy.classList.add("active");
+            dcHeaderCopy.title = "✓ 已复制频道邀请链接";
+          }
+          setTimeout(() => {
+            btnCopy.classList.remove("active");
+            btnCopy.title = "复制邀请链接";
+            if (dcHeaderCopy) {
+              dcHeaderCopy.classList.remove("active");
+              dcHeaderCopy.title = "复制频道邀请链接";
+            }
+          }, 1800);
         } catch {
           prompt("复制房间链接发给朋友：", url);
         }
       };
 
       async function leaveRoom() {
+        manualDisconnect = true;
+        cancelAutoReconnect();
+        stopRoomDirectoryPolling();
+        pendingNodeSwitch = null;
+        hideRoomClientUpdateBanner(true);
+        roomClientUpdateCheckedForShare = false;
         if (pickerOpen) closeNativePickerModal(false);
         if (nativeActive || nativeWokenForPicker) await stopNativeShare(false);
         releaseSessionLocks();
@@ -4734,7 +6030,11 @@
           room = null;
         }
         syncShareButtonUI();
-        for (const rec of tiles.values()) rec.el.remove();
+        for (const rec of tiles.values()) {
+          clearVideoFromTile(rec);
+          clearAudioFromTile(rec);
+          rec.el.remove();
+        }
         tiles.clear();
         pinnedKey = null;
         ownNativeHelperId = null;
@@ -4757,7 +6057,198 @@
 
       btnLeave.onclick = leaveRoom;
 
-      async function connectToRoom({ name, roomName, password, nodeId, transport, forceNode = false }) {
+      function handleUnexpectedRoomDisconnect() {
+        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+          setConnUI("已断开", "err");
+          return;
+        }
+        if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+        const resumeCtx = {
+          wasBrowserSharing: isSharing && !!localMediaStream,
+          prevShareMode: localShareMode || (modeSelect.value === "sfu" ? "sfu" : "p2p"),
+          wasNative: nativeActive && !!window.__lastNativeStartCfg,
+          prevNativeCfg: (nativeActive && window.__lastNativeStartCfg) ? { ...window.__lastNativeStartCfg } : null,
+        };
+        closeAllOutboundP2P();
+        p2pSessionId = null;
+        closeAllInboundP2P();
+        localSfuPubs = [];
+        if (isSharing) {
+          isSharing = false;
+          localShareMode = null;
+          syncShareButtonUI();
+        }
+        for (const rec of tiles.values()) {
+          clearVideoFromTile(rec);
+          clearAudioFromTile(rec);
+          rec.el.remove();
+        }
+        tiles.clear();
+        pinnedKey = null;
+        ownNativeHelperId = null;
+        selectedStreamKey = null;
+        userSelectedStream = false;
+        desiredPubSubs.clear();
+        p2pSharers.clear();
+        if (streamSwitcher) {
+          streamSwitcher.classList.add("hidden");
+          streamSwitcher.innerHTML = "";
+        }
+        p2pBanner.classList.add("hidden");
+        room = null;
+        updateLayout();
+        renderMembers();
+
+        autoReconnectResumeCtx = resumeCtx;
+        autoReconnectAttempt = 0;
+        scheduleAutoReconnect(false);
+      }
+
+      function scheduleAutoReconnect(immediate = false) {
+        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+          return;
+        }
+        if (autoReconnectTimer) {
+          clearTimeout(autoReconnectTimer);
+          autoReconnectTimer = null;
+        }
+        reconnectEpoch++;
+        if (immediate && autoReconnectAttempt >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+          autoReconnectAttempt = 0;
+        }
+        if (!immediate && autoReconnectAttempt >= MAX_AUTO_RECONNECT_ATTEMPTS) {
+          autoReconnecting = false;
+          setConnUI("连接已断开", "err");
+          showRoomErr("与房间连接已断开，自动重连多次失败，请检查网络或代理分流设置后点击重试。", {
+            showReconnectBtn: true,
+            reconnectLabel: "重新连接",
+          });
+          return;
+        }
+        const delayMs = immediate
+          ? 0
+          : AUTO_RECONNECT_DELAYS[Math.min(autoReconnectAttempt, AUTO_RECONNECT_DELAYS.length - 1)];
+        autoReconnectAttempt++;
+        autoReconnecting = true;
+        const myEpoch = reconnectEpoch;
+        setConnUI(`自动重连中 (${autoReconnectAttempt}/${MAX_AUTO_RECONNECT_ATTEMPTS})...`, "warn");
+        showRoomErr(`网络连接中断，正在自动重连（第 ${autoReconnectAttempt}/${MAX_AUTO_RECONNECT_ATTEMPTS} 次）...`, {
+          showReconnectBtn: true,
+          reconnectLabel: "立即重连",
+        });
+        autoReconnectTimer = setTimeout(() => {
+          autoReconnectTimer = null;
+          attemptAutoReconnect(myEpoch);
+        }, delayMs);
+      }
+
+      async function attemptAutoReconnect(expectedEpoch) {
+        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+          return;
+        }
+        const savedResume = autoReconnectResumeCtx;
+        try {
+          await connectToRoom({
+            name: sessionCreds.name,
+            roomName: sessionCreds.roomName,
+            password: sessionCreds.password,
+            nodeId: currentNode,
+            transport: currentTransport,
+            forceNode: false,
+            isAutoReconnect: true,
+          });
+        } catch (err) {
+          if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+            return;
+          }
+          scheduleAutoReconnect(false);
+          return;
+        }
+
+        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+          if (room) {
+            const orphan = room;
+            room = null;
+            try { await orphan.disconnect(); } catch {}
+          }
+          return;
+        }
+
+        cancelAutoReconnect();
+        if (roomBannerText && roomBannerText.textContent && roomBannerText.textContent.includes("自动重连")) {
+          roomBanner.classList.add("hidden");
+        }
+
+        if (savedResume && savedResume.wasNative && savedResume.prevNativeCfg) {
+          try {
+            const st = await queryNativeStatus();
+            if (st && !st.running && !manualDisconnect && room) {
+              const nextCfg = buildNativeConfigFromBase(savedResume.prevNativeCfg);
+              window.__lastNativeStartCfg = nextCfg;
+              const nr = await fetch(NATIVE_API + "/api/start", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(nextCfg),
+              });
+              if (nr.ok) {
+                nativeActive = true;
+                nativeStartGraceUntil = Date.now() + 8000;
+                startNativeHeartbeat();
+                syncShareButtonUI();
+              } else {
+                nativeActive = false;
+                syncShareButtonUI();
+              }
+            } else if (st && st.running) {
+              startNativeHeartbeat();
+            }
+          } catch {}
+        } else if (savedResume && savedResume.wasBrowserSharing && localMediaStream) {
+          const vTrack = localMediaStream.getVideoTracks()[0];
+          if (vTrack && vTrack.readyState === "live" && !manualDisconnect && room) {
+            isSharing = true;
+            try {
+              if (savedResume.prevShareMode === "p2p") {
+                await startP2PFromStream();
+              } else {
+                await startSfuFromStream();
+              }
+              syncShareButtonUI();
+            } catch (pubErr) {
+              isSharing = false;
+              localShareMode = null;
+              stopAudioKeepalive();
+              closeKeepalivePip();
+              syncShareButtonUI();
+              showRoomErr("重连后恢复共享失败：" + ((pubErr && pubErr.message) ? pubErr.message : String(pubErr)));
+            }
+          } else {
+            stopAudioKeepalive();
+            closeKeepalivePip();
+            for (const tr of localMediaStream.getTracks()) {
+              try { tr.stop(); } catch {}
+            }
+            localMediaStream = null;
+            syncShareButtonUI();
+          }
+        }
+      }
+
+      if (btnReconnectNow) {
+        btnReconnectNow.onclick = () => {
+          if (!sessionCreds || manualDisconnect || isSwitchingMode) return;
+          scheduleAutoReconnect(true);
+        };
+      }
+      window.addEventListener("online", () => {
+        if (autoReconnecting && autoReconnectTimer && !manualDisconnect && sessionCreds && !isSwitchingMode) {
+          scheduleAutoReconnect(true);
+        }
+      });
+
+      async function connectToRoom({ name, roomName, password, nodeId, transport, forceNode = false, isAutoReconnect = false }) {
+        manualDisconnect = false;
+        if (!isAutoReconnect) cancelAutoReconnect();
         const reqNode = (nodeId === "auto" || NODE_META[nodeId]) ? nodeId : "auto";
         if (NODE_META[reqNode]) syncNodeSelection(reqNode);
         syncTransportSelection(transport);
@@ -4785,7 +6276,7 @@
           setTimeout(() => roomBanner.classList.add("hidden"), 5000);
         }
         if (data.uiVersion && data.uiVersion !== PAGE_UI_VERSION) {
-          if (!isSharing && sessionStorage.getItem("auto_reloaded_ver") !== data.uiVersion) {
+          if (!isSharing && !nativeActive && !isAutoReconnect && sessionStorage.getItem("auto_reloaded_ver") !== data.uiVersion) {
             sessionStorage.setItem("auto_reloaded_ver", data.uiVersion);
             location.reload();
             return;
@@ -4800,6 +6291,7 @@
           dynacast: false,
           disconnectOnPageLeave: false,
         });
+        let roomEstablished = false;
         acquireSessionLocks();
 
         nextRoom.on(LK.RoomEvent.ConnectionStateChanged, (st) => {
@@ -4988,22 +6480,54 @@
           onViewerCountChanged(p);
         });
 
-        nextRoom.on(LK.RoomEvent.Disconnected, () => {
+        nextRoom.on(LK.RoomEvent.Disconnected, (reason) => {
           if (room !== nextRoom) return;
-          setConnUI("已断开", "err");
+          const dr = LK.DisconnectReason || {};
+          const nonRetryReason =
+            reason === dr.CLIENT_INITIATED ||
+            reason === dr.PARTICIPANT_REMOVED ||
+            reason === dr.ROOM_DELETED;
+          if (!roomEstablished || manualDisconnect || isSwitchingMode || !sessionCreds || !joinView.classList.contains("hidden") || nonRetryReason) {
+            setConnUI("已断开", "err");
+            if (reason === dr.PARTICIPANT_REMOVED || reason === dr.ROOM_DELETED) {
+              showRoomErr("连接已结束（已被移出房间或房间已关闭）。");
+            }
+            return;
+          }
+          handleUnexpectedRoomDisconnect();
         });
 
         room = nextRoom;
-        await nextRoom.connect(data.wsUrl, data.token, { autoSubscribe: false });
+        try {
+          await nextRoom.connect(data.wsUrl, data.token, { autoSubscribe: false });
+        } catch (connErr) {
+          if (room === nextRoom) room = null;
+          try { await nextRoom.disconnect(); } catch {}
+          throw connErr;
+        }
+        roomEstablished = true;
 
         roomLabel.textContent = currentRoomName;
+        if (dcUserName) dcUserName.textContent = name || sessionCreds.name || "Guest";
+        if (dcUserInitial) dcUserInitial.textContent = getAvatarInitial(name || sessionCreds.name || "G");
+        if (dcUserAvatar) dcUserAvatar.style.background = getAvatarColor(name || sessionCreds.name || "G");
+        if (dcHeaderNode) dcHeaderNode.textContent = currentNodeShort;
+        if (dcStageNodePill) dcStageNodePill.textContent = currentNodeShort;
         setConnUI("已连接", "ok");
         joinView.classList.add("hidden");
         roomView.classList.remove("hidden");
+        if (window.innerWidth <= 860) {
+          roomView.classList.add("sidebar-collapsed");
+        }
+        renderNodeRail();
+        renderChannelSidebar();
+        syncAudioButtonUI();
+        syncShareButtonUI();
         for (const p of nextRoom.remoteParticipants.values()) {
           if (isOwnNativeHelper(p)) syncOwnNativeSubscription(p);
         }
         reconcileStreamSelection();
+        startRoomDirectoryPolling();
 
         try {
           const u = new URL(location.href);
@@ -5017,10 +6541,30 @@
         if (statsTimer) clearInterval(statsTimer);
         statsTimer = setInterval(pollStats, 2000);
         pollStats();
+        setTimeout(() => { if (room === nextRoom) checkRoomClientUpdate(false); }, 800);
+      }
+
+      function flushPendingNodeSwitch() {
+        if (isSwitchingMode || !pendingNodeSwitch || !sessionCreds) return;
+        const next = pendingNodeSwitch;
+        pendingNodeSwitch = null;
+        if (next.node && NODE_META[next.node] && next.node !== currentNode) {
+          if (!next.broadcast) {
+            showRoomErr(`${next.by || "房间成员"} 已将房间切换至「${NODE_META[next.node].shortLabel}」节点，正在同步跟随...`);
+          }
+          setTimeout(() => reconnectWithSettings(next.node, currentTransport, !!next.broadcast), 0);
+        }
       }
 
       async function reconnectWithSettings(targetNode, targetTransport, broadcastSwitch = false) {
-        if (!sessionCreds || isSwitchingMode) return;
+        if (!sessionCreds) return;
+        if (isSwitchingMode) {
+          if (targetNode && NODE_META[targetNode] && targetNode !== currentNode) {
+            pendingNodeSwitch = { node: targetNode, by: sessionCreds.name, broadcast: !!broadcastSwitch };
+          }
+          return;
+        }
+        cancelAutoReconnect();
         const prevNode = currentNode;
         const prevTransport = currentTransport;
         const wasSharing = isSharing;
@@ -5122,6 +6666,7 @@
         } finally {
           isSwitchingMode = false;
           setShareControlsDisabled(false);
+          flushPendingNodeSwitch();
         }
       }
 
@@ -5172,7 +6717,7 @@
           if (room) { try { await room.disconnect(); } catch {} room = null; }
         } finally {
           btnJoin.disabled = false;
-          btnJoin.textContent = "进入房间";
+          btnJoin.textContent = "进入频道";
         }
       });
     })();
