@@ -863,7 +863,7 @@ func (m *rtcpCongestionMonitor) setOnPLI(fn func()) {
 func (m *rtcpCongestionMonitor) triggerPLI() {
 	now := time.Now().UnixNano()
 	prev := atomic.LoadInt64(&m.lastPLINs)
-	if now-prev < int64(250*time.Millisecond) {
+	if now-prev < int64(1500*time.Millisecond) {
 		return
 	}
 	if !atomic.CompareAndSwapInt64(&m.lastPLINs, prev, now) {
@@ -1369,7 +1369,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			pacer.LeakyBucketPacer,
 			pacer.WithSendInterval(2*time.Millisecond),
 			pacer.WithBitrate(calcVideoPacerBitrateKbps(slowStartKbps)),
-			pacer.WithMaxLatency(60*time.Millisecond),
+			pacer.WithMaxLatency(220*time.Millisecond),
 		),
 		audioFactory: pacer.NewPacerFactory(pacer.PassThroughPacer),
 	}
@@ -1979,9 +1979,9 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			desired = rxCapKbps
 			reason = fmt.Sprintf("拥塞保护→%s", formatBitrateTag(desired))
 		}
-		// Only let Pion GCC throttle below userTarget when actual uplink loss/NACK or viewer congestion exists;
-		// zero-loss cross-ocean delay jitter or low-rate static frames should not pull bitrate down.
-		if gccActive.Load() && (recentUpLossPct >= 1.0 || recentUpNackPct >= 2.0 || rxCapKbps < userTargetKbps) {
+		// Only let Pion GCC throttle below userTarget when actual uplink loss/NACK exists;
+		// zero-loss cross-ocean delay jitter or downstream rxCap throttling should not unlock misestimated uplink GCC.
+		if gccActive.Load() && (recentUpLossPct >= 1.0 || recentUpNackPct >= 2.0) {
 			age := time.Duration(now.UnixNano() - gccLastUpdateNs.Load())
 			if age < 6*time.Second {
 				// Leave 8% headroom for RTP/SRTP + NACK overhead so wire rate stays under GCC capacity.
