@@ -12,6 +12,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -49,6 +50,11 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media/h264reader"
 	"github.com/pion/webrtc/v4/pkg/media/h265reader"
 	"github.com/pion/webrtc/v4/pkg/media/ivfreader"
+)
+
+var (
+	errRoomDisconnected = errors.New("与 LiveKit 房间连接已断开")
+	errFatalToken       = errors.New("fatal token error")
 )
 
 type tokenResp struct {
@@ -251,10 +257,14 @@ func fetchToken(cfg ShareConfig) (*tokenResp, error) {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(raw))
 	}
 	if resp.StatusCode != 200 || tr.Token == "" {
-		if tr.Error != "" {
-			return nil, fmt.Errorf("%s", tr.Error)
+		msg := tr.Error
+		if msg == "" {
+			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusTooManyRequests {
+			return nil, fmt.Errorf("%w: %s", errFatalToken, msg)
+		}
+		return nil, fmt.Errorf("%s", msg)
 	}
 	return &tr, nil
 }
@@ -2006,7 +2016,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("与 LiveKit 房间连接已断开")
+			return errRoomDisconnected
 
 		case err := <-ffDone:
 			ffDone = nil
@@ -2050,6 +2060,9 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			userChangedVideo := !videoConfigEqual(curCfg, merged) || merged.Mbps != userTargetMbps
 			onlyBitrateChanged := activeNative != nil && videoConfigEqualExceptBitrate(curCfg, merged)
 			curCfg = merged
+			state.mu.Lock()
+			state.activeCfg = curCfg
+			state.mu.Unlock()
 			if userChangedVideo {
 				userTargetMbps = merged.Mbps
 				userTargetKbps = merged.Mbps * 1000
@@ -2077,10 +2090,6 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 						return err
 					}
 				}
-			} else {
-				state.mu.Lock()
-				state.activeCfg = curCfg
-				state.mu.Unlock()
 			}
 
 		case <-gccTk.C:
@@ -2415,6 +2424,62 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps | %s",
 					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0, curEncLabel)
 			}
+		}
+	}
+}
+
+// runShareWithReconnect retries transient room disconnects with backoff while failing fast on startup/auth errors.
+func runShareWithReconnect(ctx context.Context, cfg ShareConfig, state *SessionState) error {
+	backoffs := []time.Duration{
+		2 * time.Second,
+		4 * time.Second,
+		6 * time.Second,
+		10 * time.Second,
+		15 * time.Second,
+	}
+	curCfg := cfg
+	consecutiveDrops := 0
+
+	for {
+		attemptStart := time.Now()
+		err := runShare(ctx, curCfg, state)
+		if err == nil || ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, errFatalToken) {
+			return err
+		}
+		if time.Since(attemptStart) > 45*time.Second {
+			consecutiveDrops = 0
+		}
+		if !errors.Is(err, errRoomDisconnected) && consecutiveDrops == 0 {
+			return err
+		}
+		consecutiveDrops++
+		if consecutiveDrops > len(backoffs) {
+			return err
+		}
+
+		delay := backoffs[consecutiveDrops-1]
+		atomic.StoreInt64(&state.fps, 0)
+		atomic.StoreInt64(&state.kbps, 0)
+		state.mu.Lock()
+		if state.activeCfg.Room != "" {
+			curCfg = state.activeCfg
+		}
+		state.lim = "重连中"
+		state.status = fmt.Sprintf("连接中断，%ds 后自动重连 (%d/%d)...", int(delay.Seconds()), consecutiveDrops, len(backoffs))
+		tray := state.tray
+		state.mu.Unlock()
+		if tray != nil {
+			tray.updateTooltip(fmt.Sprintf("TachanShare · 自动重连中 (%d/%d)", consecutiveDrops, len(backoffs)))
+		}
+		log.Printf("[livekit] unexpected disconnect (%v), auto-reconnecting in %v (%d/%d)...", err, delay, consecutiveDrops, len(backoffs))
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay):
 		}
 	}
 }
@@ -2847,7 +2912,7 @@ func main() {
 			Res: *res, FPS: *fps, Mbps: *mbps, Codec: *codec, Capture: *capture,
 			Audio: *audioFlag, FFmpeg: *ffmpeg,
 		}
-		if err := runShare(ctx, cfg, state); err != nil {
+		if err := runShareWithReconnect(ctx, cfg, state); err != nil {
 			log.Fatalf("share failed: %v", err)
 		}
 		return
@@ -3003,7 +3068,7 @@ func main() {
 
 		go func() {
 			defer close(done)
-			err := runShare(ctx, cfg, state)
+			err := runShareWithReconnect(ctx, cfg, state)
 			state.mu.Lock()
 			if state.gen != myGen {
 				state.mu.Unlock()
