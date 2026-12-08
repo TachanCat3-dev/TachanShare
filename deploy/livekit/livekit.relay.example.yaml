@@ -17,6 +17,14 @@ rtc:
     low_quality: 500ms
     mid_quality: 500ms
     high_quality: 500ms
+# Optional TURN/TLS fallback for strict campus/corporate firewalls that block UDP 7882 & TCP 7881:
+# turn:
+#   enabled: true
+#   domain: turn-relay.example.com
+#   tls_port: 443
+#   udp_port: 3478
+#   cert_file: /etc/letsencrypt/live/turn-relay.example.com/fullchain.pem
+#   key_file: /etc/letsencrypt/live/turn-relay.example.com/privkey.pem
 keys:
   # Generate with: livekit-server generate-keys
   API_KEY_RELAY_REPLACE_ME: API_SECRET_RELAY_REPLACE_ME

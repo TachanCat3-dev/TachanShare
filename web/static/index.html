@@ -224,6 +224,19 @@
     .dc-rail-btn.action { background: var(--dc-bg); color: var(--dc-green-bright); }
     .dc-rail-btn.action:hover { background: var(--dc-green); color: #fff; border-radius: 16px; }
     .dc-rail-btn.node-offline { opacity: 0.55; }
+    .dc-rail-label {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      line-height: 1.1; max-width: 44px; overflow: hidden;
+    }
+    .dc-rail-city {
+      font-size: 11px; font-weight: 700; letter-spacing: -0.02em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 44px;
+    }
+    .dc-rail-bw {
+      font-size: 9px; font-weight: 600; color: var(--dc-text-label);
+      font-variant-numeric: tabular-nums; margin-top: 1px;
+    }
+    .dc-rail-btn:hover .dc-rail-bw, .dc-rail-item.active .dc-rail-bw { color: rgba(255, 255, 255, 0.88); }
     .dc-rail-short {
       font-size: 12px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1;
       max-width: 42px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -329,6 +342,11 @@
     .dc-ch-cnt {
       font-size: 11px; color: var(--dc-muted); font-variant-numeric: tabular-nums;
       background: rgba(0, 0, 0, 0.25); padding: 1px 6px; border-radius: 999px;
+    }
+    .dc-ch-node {
+      font-size: 10px; font-weight: 600; color: #a5b0ff;
+      background: rgba(88, 101, 242, 0.16); padding: 1px 5px; border-radius: 4px;
+      white-space: nowrap; max-width: 72px; overflow: hidden; text-overflow: ellipsis;
     }
     .dc-live-pill {
       display: inline-flex; align-items: center; gap: 3px;
@@ -488,6 +506,9 @@
     }
     .banner.err {
       background: rgba(242, 63, 66, 0.16); border-bottom-color: rgba(242, 63, 66, 0.38); color: #ffb4b5;
+    }
+    .banner.info {
+      background: rgba(88, 101, 242, 0.16); border-bottom-color: rgba(88, 101, 242, 0.42); color: #dfe3ff;
     }
     .banner.update {
       background: rgba(88, 101, 242, 0.18); border-bottom-color: rgba(88, 101, 242, 0.45); color: #dfe3ff;
@@ -947,7 +968,7 @@
 
     <!-- 1. Leftmost Server / Node Rail -->
     <nav class="dc-rail" aria-label="中转节点导航">
-      <div class="dc-rail-item active" id="dc-rail-brand">
+      <div class="dc-rail-item" id="dc-rail-brand">
         <span class="dc-rail-pill"></span>
         <button type="button" class="dc-rail-btn brand" title="TachanShare 屏幕共享" aria-label="TachanShare">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1173,6 +1194,14 @@
                     <option value="cinema">极致防冻（+650ms · 单机/弱网）</option>
                   </select>
                 </div>
+                <div class="adv-row">
+                  <label for="simulcast-select">浏览器多画质分层（防弱网拖垮全房）</label>
+                  <select id="simulcast-select" class="ctrl">
+                    <option value="off" selected>关闭 · 单层原画（默认·省上行）</option>
+                    <option value="auto">自动（≥2 位观众时开启双层）</option>
+                    <option value="on">始终开启双层（1080p + 720p30）</option>
+                  </select>
+                </div>
                 <div class="adv-row" style="border-top:1px solid var(--dc-divider);padding-top:10px;margin-top:2px;">
                   <label>OBS WHIP 推流（直推本房间）</label>
                   <button type="button" class="btn" id="btn-copy-whip" style="width:100%;font-size:12px;">复制 OBS WHIP 服务器地址</button>
@@ -1352,7 +1381,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261208-v24-discord";
+      const PAGE_UI_VERSION = "20261208-v26-discord";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -1726,7 +1755,10 @@
 
       let roomDirectory = { nodes: {}, rooms: [] };
       let roomDirectoryTimer = null;
+      let roomDirFollowupTimer = null;
+      let roomDirReqSeq = 0;
       let isSwitchingRoom = false;
+      const isBusySwitching = () => isSwitchingMode || isSwitchingRoom;
 
       function syncNodeSelection(nid) {
         const firstKey = Object.keys(NODE_META)[0] || "kr";
@@ -1832,16 +1864,32 @@
           const mbps = Math.round((Number(meta.maxBitrate) || 10_000_000) / 1_000_000);
           btn.title = `${meta.label || meta.shortLabel || nid}（上限 ${mbps} Mbps）${pCount > 0 ? ` · ${pCount}人在线` : ""}${pubCount > 0 ? ` · ${pubCount}路直播` : ""}\n点击切换同房节点`;
           btn.onclick = () => {
+            if (isBusySwitching()) return;
             if (nid !== currentNode) {
               reconnectWithSettings(nid, currentTransport, true);
             }
           };
 
-          const shortEl = document.createElement("span");
-          shortEl.className = "dc-rail-short";
-          const rawShort = String(meta.shortLabel || meta.label || nid).replace(/\s*\d+[MG].*$/i, "").trim();
-          shortEl.textContent = (rawShort || nid).slice(0, 4);
-          btn.appendChild(shortEl);
+          const rawFull = String(meta.shortLabel || meta.label || nid).trim();
+          const bwMatch = rawFull.match(/^(.*?)\s*(\d+\s*[MG]B?(?:ps)?)$/i);
+          if (bwMatch && bwMatch[1].trim()) {
+            const labelBox = document.createElement("span");
+            labelBox.className = "dc-rail-label";
+            const cityEl = document.createElement("span");
+            cityEl.className = "dc-rail-city";
+            cityEl.textContent = bwMatch[1].trim().slice(0, 4);
+            const bwEl = document.createElement("span");
+            bwEl.className = "dc-rail-bw";
+            bwEl.textContent = bwMatch[2].replace(/\s+/g, "");
+            labelBox.appendChild(cityEl);
+            labelBox.appendChild(bwEl);
+            btn.appendChild(labelBox);
+          } else {
+            const shortEl = document.createElement("span");
+            shortEl.className = "dc-rail-short";
+            shortEl.textContent = (rawFull || nid.toUpperCase()).slice(0, 4);
+            btn.appendChild(shortEl);
+          }
 
           if (pubCount > 0) {
             const badge = document.createElement("span");
@@ -1883,7 +1931,7 @@
         }
 
         // Preserve persistent #member-bar before clearing #dc-channel-list
-        if (memberBar && memberBar.parentNode === dcChannelList) {
+        if (memberBar && memberBar.parentNode) {
           memberBar.remove();
         }
         dcChannelList.innerHTML = "";
@@ -1914,8 +1962,8 @@
             ? `当前所在频道：${name}`
             : `切换到频道「${name}」${info && info.nodeLabel ? `（当前在 ${info.nodeLabel}）` : ""}`;
           row.onclick = () => {
-            if (isActive) return;
-            const targetNode = (info && info.node) ? info.node : "auto";
+            if (isActive || isBusySwitching()) return;
+            const targetNode = (info && info.node) ? info.node : currentNode;
             switchRoom(name, targetNode);
           };
 
@@ -1929,6 +1977,12 @@
 
           const meta = document.createElement("span");
           meta.className = "dc-channel-meta";
+          if (!isActive && info && info.node && info.node !== currentNode) {
+            const nodeTag = document.createElement("span");
+            nodeTag.className = "dc-ch-node";
+            nodeTag.textContent = info.nodeLabel || info.node;
+            meta.appendChild(nodeTag);
+          }
           if (pubCnt > 0) {
             const live = document.createElement("span");
             live.className = "dc-live-pill";
@@ -1952,16 +2006,18 @@
         }
       }
 
-      async function pollRoomDirectory() {
+      async function pollRoomDirectory(force = false) {
         if (!room || !sessionCreds || !sessionCreds.password || document.hidden) return;
+        const seq = ++roomDirReqSeq;
         try {
           const r = await fetch("/api/rooms", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ password: sessionCreds.password }),
+            body: JSON.stringify({ password: sessionCreds.password, force: !!force }),
           });
           if (!r.ok) return;
           const d = await r.json();
+          if (seq !== roomDirReqSeq || !room) return;
           if (d && typeof d === "object") {
             roomDirectory = {
               nodes: d.nodes || {},
@@ -1974,24 +2030,34 @@
       }
 
       function stopRoomDirectoryPolling() {
+        roomDirReqSeq++;
         if (roomDirectoryTimer) {
           clearInterval(roomDirectoryTimer);
           roomDirectoryTimer = null;
+        }
+        if (roomDirFollowupTimer) {
+          clearTimeout(roomDirFollowupTimer);
+          roomDirFollowupTimer = null;
         }
       }
 
       function startRoomDirectoryPolling() {
         stopRoomDirectoryPolling();
-        pollRoomDirectory();
-        roomDirectoryTimer = setInterval(pollRoomDirectory, 5000);
+        pollRoomDirectory(true);
+        roomDirFollowupTimer = setTimeout(() => {
+          roomDirFollowupTimer = null;
+          pollRoomDirectory(true);
+        }, 1200);
+        roomDirectoryTimer = setInterval(() => pollRoomDirectory(false), 5000);
       }
 
       async function switchRoom(targetRoomName, targetNodeId = "auto") {
         const cleanRoom = String(targetRoomName || "").trim().slice(0, 32);
-        if (!cleanRoom || !sessionCreds || isSwitchingMode || isSwitchingRoom) return;
+        if (!cleanRoom || !sessionCreds || isBusySwitching()) return;
         if (cleanRoom === currentRoomName && room) return;
 
         isSwitchingRoom = true;
+        manualDisconnect = true;
         cancelAutoReconnect();
         pendingNodeSwitch = null;
         setShareControlsDisabled(true);
@@ -2005,6 +2071,9 @@
           isSharing = false;
           await stopP2PShare(false);
           await stopSfuShare(false);
+          localShareMode = null;
+          stopAudioKeepalive();
+          closeKeepalivePip();
           closeAllInboundP2P();
           if (room) {
             const oldRoom = room;
@@ -2037,7 +2106,7 @@
             name: sessionCreds.name,
             roomName: cleanRoom,
             password: sessionCreds.password,
-            nodeId: targetNodeId || "auto",
+            nodeId: targetNodeId || currentNode || "auto",
             transport: currentTransport,
             forceNode: false,
           });
@@ -2045,7 +2114,16 @@
             roomView.classList.add("sidebar-collapsed");
           }
         } catch (err) {
-          showRoomErr("切换频道失败：" + ((err && err.message) ? err.message : String(err)));
+          currentRoomName = cleanRoom;
+          sessionCreds.roomName = cleanRoom;
+          roomLabel.textContent = cleanRoom;
+          setConnUI("已断开", "err");
+          updateLayout();
+          renderChannelSidebar();
+          showRoomErr("切换频道失败：" + ((err && err.message) ? err.message : String(err)), {
+            showReconnectBtn: true,
+            reconnectLabel: "重试连接",
+          });
         } finally {
           isSwitchingRoom = false;
           setShareControlsDisabled(false);
@@ -2064,6 +2142,7 @@
       const codecSelect = $("codec-select");
       const bitrateSelect = $("bitrate-select");
       const bufferSelect = $("buffer-select");
+      const simulcastSelect = $("simulcast-select");
       const advWrap = $("adv-wrap");
       const btnAdv = $("btn-adv");
       const advPop = $("adv-pop");
@@ -2190,6 +2269,20 @@
       const savedBufferMode = localStorage.getItem("sfu_buffer_mode");
       let currentBufferMode = (savedBufferMode === "smooth" || savedBufferMode === "cinema") ? savedBufferMode : "auto";
       if (bufferSelect) bufferSelect.value = currentBufferMode;
+      const savedSimulcast = localStorage.getItem("sfu_simulcast");
+      if (simulcastSelect && (savedSimulcast === "off" || savedSimulcast === "auto" || savedSimulcast === "on")) {
+        simulcastSelect.value = savedSimulcast;
+      }
+      let tabClientId = "";
+      try {
+        tabClientId = sessionStorage.getItem("ts_tab_client_id") || "";
+        if (!tabClientId) {
+          tabClientId = "tab-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+          sessionStorage.setItem("ts_tab_client_id", tabClientId);
+        }
+      } catch {
+        tabClientId = "tab-" + Math.random().toString(36).slice(2, 10);
+      }
       const qNode = (params.get("node") || "").toLowerCase();
       const initNode = NODE_META[qNode] ? qNode : (localStorage.getItem("sfu_node") || defaultNodeId);
       syncNodeSelection(initNode);
@@ -2522,6 +2615,10 @@
       }
 
       function showRoomErr(msg, opts = null) {
+        const level = (opts && opts.level) || "err";
+        roomBanner.classList.remove("err", "info");
+        if (level === "info") roomBanner.classList.add("info");
+        else if (level !== "warn") roomBanner.classList.add("err");
         roomBannerText.textContent = msg;
         roomBanner.classList.remove("hidden");
         if (btnReconnectNow) {
@@ -2925,26 +3022,38 @@
       let nativeSelfPreviewEnabled = false;
       let ownNativeHelperId = null;
 
-      function getNativeOwner(participant) {
+      function getNativeOwnerInfo(participant) {
         if (!participant || !participant.metadata) return null;
         try {
           const m = JSON.parse(participant.metadata);
-          return (m && typeof m.nativeOf === "string" && m.nativeOf) ? m.nativeOf : null;
+          if (!m || typeof m !== "object") return null;
+          const nativeOf = (typeof m.nativeOf === "string" && m.nativeOf) ? m.nativeOf : null;
+          const ownerClientId = (typeof m.ownerClientId === "string" && m.ownerClientId) ? m.ownerClientId : null;
+          if (!nativeOf && !ownerClientId) return null;
+          return { nativeOf, ownerClientId };
         } catch {
           return null;
         }
       }
 
+      function getNativeOwner(participant) {
+        const info = getNativeOwnerInfo(participant);
+        return info ? info.nativeOf : null;
+      }
+
       function isOwnNativeHelper(participant) {
         if (!room || !room.localParticipant) return false;
-        const owner = getNativeOwner(participant);
-        if (!owner) return false;
-        if (owner === room.localParticipant.identity) return true;
+        const info = getNativeOwnerInfo(participant);
+        if (!info) return false;
+        if (info.ownerClientId && tabClientId && info.ownerClientId === tabClientId) return true;
+        if (info.nativeOf && info.nativeOf === room.localParticipant.identity) return true;
         return !!(
           nativeActive &&
           window.__lastNativeStartCfg &&
-          window.__lastNativeStartCfg.ownerIdentity &&
-          owner === window.__lastNativeStartCfg.ownerIdentity
+          (
+            (window.__lastNativeStartCfg.ownerIdentity && info.nativeOf === window.__lastNativeStartCfg.ownerIdentity) ||
+            (window.__lastNativeStartCfg.ownerClientId && info.ownerClientId === window.__lastNativeStartCfg.ownerClientId)
+          )
         );
       }
 
@@ -2997,9 +3106,13 @@
         const presentIds = new Set(all.map((p) => p.identity));
         const helperByOwner = new Map();
         for (const p of all) {
-          const owner = getNativeOwner(p);
-          if (owner && presentIds.has(owner)) {
-            helperByOwner.set(owner, p);
+          const info = getNativeOwnerInfo(p);
+          if (info) {
+            if (info.nativeOf && presentIds.has(info.nativeOf)) {
+              helperByOwner.set(info.nativeOf, p);
+            } else if (info.ownerClientId && tabClientId && info.ownerClientId === tabClientId) {
+              helperByOwner.set(room.localParticipant.identity, p);
+            }
           }
         }
         const streams = getAvailableStreams();
@@ -3010,8 +3123,9 @@
         }
 
         const visible = all.filter((p) => {
-          const owner = getNativeOwner(p);
-          return !(owner && presentIds.has(owner));
+          if (isOwnNativeHelper(p)) return false;
+          const info = getNativeOwnerInfo(p);
+          return !(info && info.nativeOf && presentIds.has(info.nativeOf));
         });
         memberBar.innerHTML = "";
         if (dcEmptyRoster) dcEmptyRoster.innerHTML = "";
@@ -3332,7 +3446,8 @@
           name: participant.name || key,
           prevBytes: 0, prevTs: 0, prevLost: 0, prevPkts: 0,
           prevFreezes: 0, prevNacks: 0, prevJbDelay: 0, prevJbEmitted: 0,
-          jitterBoostMs: 0, cleanRecvPolls: 0,
+          prevDecoded: 0, decodeStallPolls: 0, lastHealAt: 0,
+          jitterBoostMs: 0, cleanRecvPolls: 0, freezeHoldUntil: 0, recentFreezeTimes: [],
         };
         setTileModeBadge(rec, mode);
         tiles.set(key, rec);
@@ -3998,10 +4113,10 @@
           const target = typeof msg.node === "string" ? msg.node.toLowerCase() : "";
           if (target && NODE_META[target]) {
             const who = msg.by || participant.name || "房间成员";
-            if (isSwitchingMode) {
+            if (isBusySwitching()) {
               pendingNodeSwitch = { node: target, by: who, broadcast: false };
             } else if (target !== currentNode) {
-              showRoomErr(`${who} 已将房间切换至「${NODE_META[target].shortLabel}」节点，正在同步跟随...`);
+              showRoomErr(`${who} 已将房间切换至「${NODE_META[target].shortLabel}」节点，正在同步跟随...`, { level: "info" });
               reconnectWithSettings(target, currentTransport, false);
             }
           }
@@ -4161,6 +4276,7 @@
                   if (rec.prevTs && r.timestamp > rec.prevTs) {
                     const dt = (r.timestamp - rec.prevTs) / 1000;
                     const db = (r.bytesReceived || 0) - rec.prevBytes;
+                    if (db >= 0) bytesDelta = db;
                     if (dt > 0 && db >= 0) mbps = (db * 8 / dt / 1_000_000).toFixed(2);
                     const dLost = (r.packetsLost || 0) - rec.prevLost;
                     const dPkts = (r.packetsReceived || 0) - rec.prevPkts;
@@ -4169,6 +4285,12 @@
                       intervalLossPct = Math.max(0, dLost / denom * 100);
                       lossText = ` · 丢包 ${intervalLossPct.toFixed(1)}%`;
                     }
+                    if (typeof r.framesDecoded === "number") {
+                      decodedDelta = Math.max(0, r.framesDecoded - (rec.prevDecoded || 0));
+                    }
+                  }
+                  if (typeof r.framesDecoded === "number") {
+                    rec.prevDecoded = r.framesDecoded;
                   }
                   rec.prevBytes = r.bytesReceived || 0;
                   rec.prevTs = r.timestamp;
@@ -4186,15 +4308,24 @@
                   rttText = `${p2pRttMs} ms`;
                 }
               }
+              const nowMs = Date.now();
               const rb = computeReceiverBufferBounds(p2pRttMs || lastGlobalRttMs, true);
-              const maxBoost = Math.max(30, rb.cap - rb.base);
-              if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
-                const step = (freezeDelta > 0 || intervalLossPct >= 2.0) ? 15 : 10;
+              const maxBoost = Math.max(40, rb.cap - rb.base);
+              if (freezeDelta > 0) {
+                rec.freezeHoldUntil = nowMs + 35000;
+                rec.recentFreezeTimes = (rec.recentFreezeTimes || []).filter((t) => nowMs - t < 20000);
+                rec.recentFreezeTimes.push(nowMs);
+                rec.jitterBoostMs = rec.recentFreezeTimes.length >= 3
+                  ? maxBoost
+                  : Math.min(maxBoost, (rec.jitterBoostMs || 0) + 45);
+                rec.cleanRecvPolls = 0;
+              } else if (intervalLossPct > 0.5 || nackDelta >= 6 || jitterMs >= 25) {
+                const step = intervalLossPct >= 2.0 ? 20 : 12;
                 rec.jitterBoostMs = Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
                 rec.cleanRecvPolls = 0;
-              } else if (nackDelta < 3 && jitterMs < 20) {
+              } else if (nackDelta < 3 && jitterMs < 20 && nowMs >= (rec.freezeHoldUntil || 0)) {
                 rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
-                if (rec.cleanRecvPolls >= 8 && rec.jitterBoostMs > 0) {
+                if (rec.cleanRecvPolls >= 10 && rec.jitterBoostMs > 0) {
                   rec.jitterBoostMs = Math.max(0, rec.jitterBoostMs - 10);
                   rec.cleanRecvPolls = 0;
                 }
@@ -4246,6 +4377,8 @@
             let nackDelta = 0;
             let jitterMs = 0;
             let jbMs = 0;
+            let bytesDelta = 0;
+            let decodedDelta = 0;
             if (report) {
               report.forEach((r) => {
                 if (rec.isLocal && r.type === "media-source" && r.kind === "video") {
@@ -4288,6 +4421,7 @@
                   if (rec.prevTs && r.timestamp > rec.prevTs) {
                     const dt = (r.timestamp - rec.prevTs) / 1000;
                     const db = (r.bytesReceived || 0) - rec.prevBytes;
+                    if (db >= 0) bytesDelta = db;
                     if (dt > 0 && db >= 0) mbps = (db * 8 / dt / 1_000_000).toFixed(2);
                     const dLost = (r.packetsLost || 0) - rec.prevLost;
                     const dPkts = (r.packetsReceived || 0) - rec.prevPkts;
@@ -4296,6 +4430,12 @@
                       intervalLossPct = Math.max(0, dLost / denom * 100);
                       lossText = ` · 丢包 ${intervalLossPct.toFixed(1)}%`;
                     }
+                    if (typeof r.framesDecoded === "number") {
+                      decodedDelta = Math.max(0, r.framesDecoded - (rec.prevDecoded || 0));
+                    }
+                  }
+                  if (typeof r.framesDecoded === "number") {
+                    rec.prevDecoded = r.framesDecoded;
                   }
                   rec.prevBytes = r.bytesReceived || 0;
                   rec.prevTs = r.timestamp;
@@ -4347,17 +4487,27 @@
               }
             } else {
               // Gentle receiver smoothing synced across video & audio (RTT-coupled ceiling so high-RTT
-              // NACK retransmissions arrive before playout deadline; slow decay prevents slow-mo sawtooth)
+              // NACK retransmissions arrive before playout deadline; freezeHoldUntil stops sawtooth decay)
+              const nowMs = Date.now();
               const rb = computeReceiverBufferBounds(lastGlobalRttMs, false);
               const maxBoost = Math.max(40, rb.cap - rb.base);
               const isHighRtt = (lastGlobalRttMs || 0) >= 150;
-              if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
-                const step = (freezeDelta > 0 || intervalLossPct >= 2.0)
+              if (freezeDelta > 0) {
+                rec.freezeHoldUntil = nowMs + 35000;
+                rec.recentFreezeTimes = (rec.recentFreezeTimes || []).filter((t) => nowMs - t < 20000);
+                rec.recentFreezeTimes.push(nowMs);
+                const step = isHighRtt ? 90 : 50;
+                rec.jitterBoostMs = (currentBufferMode === "auto" && rec.recentFreezeTimes.length >= 3)
+                  ? maxBoost
+                  : Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
+                rec.cleanRecvPolls = 0;
+              } else if (intervalLossPct > 0.5 || nackDelta >= 6 || jitterMs >= 25) {
+                const step = intervalLossPct >= 2.0
                   ? (isHighRtt ? 35 : 20)
                   : (isHighRtt ? 20 : 10);
                 rec.jitterBoostMs = Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
                 rec.cleanRecvPolls = 0;
-              } else if (nackDelta < 3 && jitterMs < 20) {
+              } else if (nackDelta < 3 && jitterMs < 20 && nowMs >= (rec.freezeHoldUntil || 0)) {
                 rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
                 const decayPolls = isHighRtt ? 20 : 10;
                 if (rec.cleanRecvPolls >= decayPolls && rec.jitterBoostMs > 0) {
@@ -4371,9 +4521,19 @@
               if (rec.audioTrack && rec.audioTrack.receiver) {
                 applyReceiverSmoothing(rec.audioTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
               }
-              // Downstream congestion feedback -> publisher (only on real loss/freeze, not benign ECMP NACKs)
-              const nowMs = Date.now();
-              const netFreeze = freezeDelta > 0 && (intervalLossPct >= 0.5 || nackDelta >= 8 || jitterMs >= 25);
+              // Decoder-stall watchdog: receiving RTP bytes but 0 frames decoded for 6s -> re-subscribe for fresh IDR
+              if (bytesDelta > 8000 && decodedDelta === 0) {
+                rec.decodeStallPolls = (rec.decodeStallPolls || 0) + 1;
+                if (rec.decodeStallPolls >= 3 && nowMs - (rec.lastHealAt || 0) >= 12000) {
+                  rec.decodeStallPolls = 0;
+                  rec.lastHealAt = nowMs;
+                  healStuckRemoteVideo(key);
+                }
+              } else {
+                rec.decodeStallPolls = 0;
+              }
+              // Downstream congestion feedback -> publisher (include NACK-recovered freezes & high jitter-buffer delay)
+              const netFreeze = freezeDelta > 0 && (intervalLossPct >= 0.5 || nackDelta >= 3 || jbMs >= 160 || jitterMs >= 25 || freezeDelta >= 2);
               if (
                 room && room.state === LK.ConnectionState.Connected &&
                 (intervalLossPct >= 2.5 || netFreeze || (nackDelta >= 40 && intervalLossPct >= 0.5)) &&
@@ -4469,6 +4629,25 @@
         reconcileStreamSelection();
       }
 
+      function healStuckRemoteVideo(key) {
+        if (!room || !key) return;
+        const p = room.remoteParticipants.get(key);
+        if (!p || isOwnNativeHelper(p)) return;
+        const videoPubs = [];
+        for (const pub of p.trackPublications.values()) {
+          if (pub && (pub.source === LK.Track.Source.ScreenShare || pub.kind === LK.Track.Kind.Video)) {
+            videoPubs.push(pub);
+          }
+        }
+        if (!videoPubs.length) return;
+        for (const pub of videoPubs) setPubDesiredSub(pub, false);
+        setTimeout(() => {
+          if (!room || !isStreamWanted(key)) return;
+          for (const pub of videoPubs) setPubDesiredSub(pub, true);
+          reconcileStreamSelection();
+        }, 250);
+      }
+
       async function startSfuFromStream() {
         if (!room || !localMediaStream) return;
         const vTrack = localMediaStream.getVideoTracks()[0];
@@ -4481,11 +4660,21 @@
         localSfuPubs = [];
         targetStartBitrateKbps = computeStartBitrateKbps(p);
 
+        let viewerCount = 0;
+        for (const rp of room.remoteParticipants.values()) {
+          if (!getNativeOwner(rp)) viewerCount++;
+        }
+        const simMode = (simulcastSelect && simulcastSelect.value) || "off";
+        const useSimulcast = simMode === "on" || (simMode === "auto" && viewerCount >= 2);
+        const simLayer = (LK && typeof LK.VideoPreset === "function")
+          ? new LK.VideoPreset(1280, 720, 2_200_000, 30)
+          : { width: 1280, height: 720, encoding: { maxBitrate: 2_200_000, maxFramerate: 30 } };
+
         try { vTrack.contentHint = p.hint; } catch {}
-        const vPub = await room.localParticipant.publishTrack(vTrack, {
+        const pubOpts = {
           name: "screen_video",
           source: LK.Track.Source.ScreenShare,
-          simulcast: false,
+          simulcast: useSimulcast,
           backupCodec: false,
           videoCodec: codec,
           degradationPreference: p.deg,
@@ -4500,7 +4689,11 @@
             priority: "high",
           },
           stopOnUnpublish: false,
-        });
+        };
+        if (useSimulcast) {
+          pubOpts.videoSimulcastLayers = [simLayer];
+        }
+        const vPub = await room.localParticipant.publishTrack(vTrack, pubOpts);
         if (vPub) {
           localSfuPubs.push(vPub);
           const sender = getActiveSfuVideoSender(vTrack);
@@ -5015,34 +5208,75 @@
         if (!expectedSha || expectedSha.length !== 64) {
           throw new Error("无效的版本校验值");
         }
-        if (onStageText) onStageText("正在下载并校验新版插件...");
-        const r = await fetch(NATIVE_API + "/api/self-update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            server: location.origin,
-            url: (targetUpdate && targetUpdate.url) || "/downloads/TachanShare.exe",
-            sha256: expectedSha,
-          }),
-        });
-        let respData = null;
-        try { respData = await r.json(); } catch {}
-        if (!r.ok || (respData && respData.ok === false)) {
-          throw new Error((respData && respData.error) || `HTTP ${r.status}`);
+
+        const preSt = await queryNativeStatus();
+        if (!preSt) {
+          if (onStageText) onStageText("正在唤醒极速插件...");
+          triggerProtocolURI("tachanshare://picker?autoExit=1&origin=" + encodeURIComponent(location.origin));
+          const wakeDeadline = Date.now() + 5000;
+          while (Date.now() < wakeDeadline) {
+            await new Promise((res) => setTimeout(res, 350));
+            const st = await queryNativeStatus();
+            if (st) {
+              if (st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
+                return { expectedSha, shortHash };
+              }
+              break;
+            }
+          }
+        } else if (preSt.exeSha256 && String(preSt.exeSha256).toLowerCase() === expectedSha) {
+          return { expectedSha, shortHash };
         }
-        if (onStageText) onStageText("校验通过，正在重启插件...");
-        const deadline = Date.now() + 12000;
+
+        if (onStageText) onStageText("正在下载并校验新版插件...");
+        let fetchErr = null;
+        try {
+          const r = await fetch(NATIVE_API + "/api/self-update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              server: location.origin,
+              url: (targetUpdate && targetUpdate.url) || "/downloads/TachanShare.exe",
+              sha256: expectedSha,
+            }),
+          });
+          let respData = null;
+          try { respData = await r.json(); } catch {}
+          if (!r.ok || (respData && respData.ok === false)) {
+            throw new Error((respData && respData.error) || `HTTP ${r.status}`);
+          }
+        } catch (err) {
+          if (err && err.message && err.message !== "Failed to fetch" && !/networkerror|load failed|fetch/i.test(err.message)) {
+            throw err;
+          }
+          fetchErr = err;
+        }
+
+        if (onStageText) onStageText(fetchErr ? "插件正在替换重启，等待恢复..." : "校验通过，正在重启插件...");
+        const deadline = Date.now() + 15000;
         let updated = false;
+        let wakeTriggered = false;
+        let offlineSince = fetchErr ? Date.now() : 0;
         while (Date.now() < deadline) {
           await new Promise((res) => setTimeout(res, 350));
           const st = await queryNativeStatus();
-          if (st && st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
-            updated = true;
-            break;
+          if (st) {
+            offlineSince = 0;
+            if (st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
+              updated = true;
+              break;
+            }
+          } else {
+            if (!offlineSince) offlineSince = Date.now();
+            if (!wakeTriggered && (fetchErr || (Date.now() - offlineSince >= 1400))) {
+              wakeTriggered = true;
+              if (onStageText) onStageText("正在唤醒新版插件...");
+              triggerProtocolURI("tachanshare://picker?autoExit=1&origin=" + encodeURIComponent(location.origin));
+            }
           }
         }
         if (!updated) {
-          throw new Error("新插件重启超时，请检查或手动覆盖 TachanShare.exe");
+          throw fetchErr || new Error("新插件重启超时，请检查或手动覆盖 TachanShare.exe");
         }
         return { expectedSha, shortHash };
       }
@@ -5721,6 +5955,8 @@
             codec: codecVal,
             audio: !!chkAudio.checked,
             ownerIdentity: (room && room.localParticipant && room.localParticipant.identity) || "",
+            ownerClientId: tabClientId || "",
+            transport: currentTransport,
             autoExit: true,
           };
 
@@ -5790,6 +6026,8 @@
           codec: codecVal,
           audio: !!(chkAudio && chkAudio.checked),
           ownerIdentity: (room && room.localParticipant && room.localParticipant.identity) || baseCfg.ownerIdentity || "",
+          ownerClientId: tabClientId || baseCfg.ownerClientId || "",
+          transport: currentTransport,
           autoExit: true,
         };
       }
@@ -5961,7 +6199,7 @@
           if (!val) return;
           dcCustomRoomForm.classList.add("hidden");
           if (dcCustomRoomInput) dcCustomRoomInput.value = "";
-          switchRoom(val, "auto");
+          switchRoom(val, currentNode || "auto");
         });
       }
       syncAudioButtonUI();
@@ -5973,6 +6211,26 @@
       };
       if (bufferSelect) {
         bufferSelect.onchange = () => setBufferMode(bufferSelect.value);
+      }
+      if (simulcastSelect) {
+        simulcastSelect.onchange = async () => {
+          const v = simulcastSelect.value;
+          try { localStorage.setItem("sfu_simulcast", v); } catch {}
+          if (room && isSharing && localMediaStream && localShareMode === "sfu" && !isSwitchingMode) {
+            isSwitchingMode = true;
+            setShareControlsDisabled(true);
+            try {
+              await stopSfuShare(true);
+              await startSfuFromStream();
+            } catch (err) {
+              showRoomErr("切换分层模式失败：" + ((err && err.message) ? err.message : String(err)));
+            } finally {
+              isSwitchingMode = false;
+              setShareControlsDisabled(false);
+              flushPendingNodeSwitch();
+            }
+          }
+        };
       }
 
       btnUnlockAudio.onclick = async () => {
@@ -6058,7 +6316,7 @@
       btnLeave.onclick = leaveRoom;
 
       function handleUnexpectedRoomDisconnect() {
-        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isBusySwitching()) {
           setConnUI("已断开", "err");
           return;
         }
@@ -6105,7 +6363,7 @@
       }
 
       function scheduleAutoReconnect(immediate = false) {
-        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+        if (manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isBusySwitching()) {
           return;
         }
         if (autoReconnectTimer) {
@@ -6143,7 +6401,7 @@
       }
 
       async function attemptAutoReconnect(expectedEpoch) {
-        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isBusySwitching()) {
           return;
         }
         const savedResume = autoReconnectResumeCtx;
@@ -6158,14 +6416,14 @@
             isAutoReconnect: true,
           });
         } catch (err) {
-          if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+          if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isBusySwitching()) {
             return;
           }
           scheduleAutoReconnect(false);
           return;
         }
 
-        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isSwitchingMode) {
+        if (expectedEpoch !== reconnectEpoch || manualDisconnect || !sessionCreds || !joinView.classList.contains("hidden") || isBusySwitching()) {
           if (room) {
             const orphan = room;
             room = null;
@@ -6201,6 +6459,7 @@
               }
             } else if (st && st.running) {
               startNativeHeartbeat();
+              scheduleNativeLiveUpdate();
             }
           } catch {}
         } else if (savedResume && savedResume.wasBrowserSharing && localMediaStream) {
@@ -6236,12 +6495,13 @@
 
       if (btnReconnectNow) {
         btnReconnectNow.onclick = () => {
-          if (!sessionCreds || manualDisconnect || isSwitchingMode) return;
+          if (!sessionCreds || isBusySwitching()) return;
+          manualDisconnect = false;
           scheduleAutoReconnect(true);
         };
       }
       window.addEventListener("online", () => {
-        if (autoReconnecting && autoReconnectTimer && !manualDisconnect && sessionCreds && !isSwitchingMode) {
+        if (autoReconnecting && autoReconnectTimer && !manualDisconnect && sessionCreds && !isBusySwitching()) {
           scheduleAutoReconnect(true);
         }
       });
@@ -6272,7 +6532,7 @@
         if (data.nodeShort) currentNodeShort = data.nodeShort;
         if (data.maxBitrate) currentNodeMaxBitrate = data.maxBitrate;
         if (data.autoRouted && data.requestedNode && data.requestedNode !== data.node) {
-          showRoomErr(`房间「${data.room}」当前在 ${currentNodeShort} 节点活跃，已自动为你切换至该节点。`);
+          showRoomErr(`房间「${data.room}」当前在 ${currentNodeShort} 节点活跃，已自动为你切换至该节点。`, { level: "info" });
           setTimeout(() => roomBanner.classList.add("hidden"), 5000);
         }
         if (data.uiVersion && data.uiVersion !== PAGE_UI_VERSION) {
@@ -6348,10 +6608,17 @@
         });
 
         if (LK.RoomEvent.TrackSubscriptionFailed) {
+          let subRetryCount = 0;
           nextRoom.on(LK.RoomEvent.TrackSubscriptionFailed, (trackSidOrPub) => {
             if (room !== nextRoom) return;
             const sid = typeof trackSidOrPub === "string" ? trackSidOrPub : (trackSidOrPub && trackSidOrPub.trackSid);
             if (sid) desiredPubSubs.delete(sid);
+            if (subRetryCount < 4) {
+              subRetryCount++;
+              setTimeout(() => {
+                if (room === nextRoom) reconcileStreamSelection();
+              }, 1500);
+            }
           });
         }
 
@@ -6487,7 +6754,7 @@
             reason === dr.CLIENT_INITIATED ||
             reason === dr.PARTICIPANT_REMOVED ||
             reason === dr.ROOM_DELETED;
-          if (!roomEstablished || manualDisconnect || isSwitchingMode || !sessionCreds || !joinView.classList.contains("hidden") || nonRetryReason) {
+          if (!roomEstablished || manualDisconnect || isBusySwitching() || !sessionCreds || !joinView.classList.contains("hidden") || nonRetryReason) {
             setConnUI("已断开", "err");
             if (reason === dr.PARTICIPANT_REMOVED || reason === dr.ROOM_DELETED) {
               showRoomErr("连接已结束（已被移出房间或房间已关闭）。");
@@ -6545,12 +6812,12 @@
       }
 
       function flushPendingNodeSwitch() {
-        if (isSwitchingMode || !pendingNodeSwitch || !sessionCreds) return;
+        if (isBusySwitching() || !pendingNodeSwitch || !sessionCreds) return;
         const next = pendingNodeSwitch;
         pendingNodeSwitch = null;
         if (next.node && NODE_META[next.node] && next.node !== currentNode) {
           if (!next.broadcast) {
-            showRoomErr(`${next.by || "房间成员"} 已将房间切换至「${NODE_META[next.node].shortLabel}」节点，正在同步跟随...`);
+            showRoomErr(`${next.by || "房间成员"} 已将房间切换至「${NODE_META[next.node].shortLabel}」节点，正在同步跟随...`, { level: "info" });
           }
           setTimeout(() => reconnectWithSettings(next.node, currentTransport, !!next.broadcast), 0);
         }
@@ -6558,7 +6825,7 @@
 
       async function reconnectWithSettings(targetNode, targetTransport, broadcastSwitch = false) {
         if (!sessionCreds) return;
-        if (isSwitchingMode) {
+        if (isBusySwitching()) {
           if (targetNode && NODE_META[targetNode] && targetNode !== currentNode) {
             pendingNodeSwitch = { node: targetNode, by: sessionCreds.name, broadcast: !!broadcastSwitch };
           }
@@ -6571,6 +6838,12 @@
         const wasNative = nativeActive && !!window.__lastNativeStartCfg;
         const prevNativeCfg = wasNative ? { ...window.__lastNativeStartCfg } : null;
         const prevShareMode = localShareMode || (modeSelect.value === "sfu" ? "sfu" : "p2p");
+        let peerCountBeforeSwitch = 0;
+        if (room && room.remoteParticipants) {
+          for (const p of room.remoteParticipants.values()) {
+            if (!getNativeOwner(p)) peerCountBeforeSwitch++;
+          }
+        }
 
         isSwitchingMode = true;
         setShareControlsDisabled(true);
@@ -6583,6 +6856,7 @@
             await new Promise((r) => setTimeout(r, 160));
           }
           if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+          stopRoomDirectoryPolling();
           if (wasSharing) {
             if (localShareMode === "p2p") await stopP2PShare(true);
             else if (localShareMode === "sfu") await stopSfuShare(true);
@@ -6621,6 +6895,15 @@
             forceNode: true,
           });
           roomBanner.classList.add("hidden");
+          if (broadcastSwitch && targetNode !== prevNode && peerCountBeforeSwitch > 0) {
+            const label = (NODE_META[currentNode] && NODE_META[currentNode].shortLabel) || currentNodeShort;
+            showRoomErr(`已将房间「${currentRoomName}」切换至「${label}」节点`, { level: "info" });
+            setTimeout(() => {
+              if (roomBannerText && roomBannerText.textContent && roomBannerText.textContent.includes("已将房间")) {
+                roomBanner.classList.add("hidden");
+              }
+            }, 4000);
+          }
 
           if (wasNative && prevNativeCfg) {
             try {

@@ -139,7 +139,8 @@ def _query_one_node(nid: str, info: dict) -> dict:
 def query_all_nodes_rooms(force_refresh: bool = False) -> dict:
     now = time.time()
     with _rooms_cache_lock:
-        if not force_refresh and (now - _rooms_cache["ts"]) < ROOMS_CACHE_TTL and _rooms_cache["data"]:
+        min_age = 0.4 if force_refresh else ROOMS_CACHE_TTL
+        if (now - _rooms_cache["ts"]) < min_age and _rooms_cache["data"]:
             return _rooms_cache["data"]
 
     res = {}
@@ -197,6 +198,7 @@ def list_all_active_rooms(force_refresh: bool = False) -> dict:
         active_cnt = 0
         total_p = 0
         total_pub = 0
+        room_list = []
         for rname, rstat in rooms_map.items():
             p_cnt = int((rstat or {}).get("participants") or 0)
             pub_cnt = int((rstat or {}).get("publishers") or 0)
@@ -205,6 +207,7 @@ def list_all_active_rooms(force_refresh: bool = False) -> dict:
             active_cnt += 1
             total_p += p_cnt
             total_pub += pub_cnt
+            room_list.append({"room": rname, "participants": p_cnt, "publishers": pub_cnt})
             score = (pub_cnt, p_cnt, 1 if nid == DEFAULT_NODE else 0)
             prev = room_candidates.get(rname)
             if not prev or score > prev["score"]:
@@ -216,12 +219,14 @@ def list_all_active_rooms(force_refresh: bool = False) -> dict:
                     "participants": p_cnt,
                     "publishers": pub_cnt,
                 }
+        room_list.sort(key=lambda x: (-x["publishers"], -x["participants"], x["room"]))
         node_summary[nid] = {
             "ok": bool(snap.get("ok")),
             "label": label,
             "rooms": active_cnt,
             "participants": total_p,
             "publishers": total_pub,
+            "roomList": room_list,
         }
 
     rooms = [
@@ -396,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not self._check_password(data):
                 return
-            self._send_json(200, list_all_active_rooms())
+            self._send_json(200, list_all_active_rooms(force_refresh=bool(data.get("force"))))
             return
 
         if self.path != "/api/token":
@@ -419,6 +424,7 @@ class Handler(BaseHTTPRequestHandler):
         raw_node = clean_str(data.get("node") or "auto", 16).lower()
         force_node = bool(data.get("forceNode"))
         owner_id = clean_str(data.get("ownerIdentity") or "", 64)
+        owner_client_id = clean_str(data.get("ownerClientId") or "", 64)
 
         if raw_node != "auto" and raw_node not in NODES:
             self._send_json(400, {"error": f"未知节点: {raw_node}"})
@@ -429,7 +435,7 @@ class Handler(BaseHTTPRequestHandler):
         auto_routed = False
 
         # Auto-locate active room across nodes unless explicitly forced or bound to a browser owner
-        if (raw_node == "auto") or (not force_node and not owner_id):
+        if (raw_node == "auto") or (not force_node and not owner_id and not owner_client_id):
             best_node, node_stats = locate_room(room, preferred_node=final_node)
             if raw_node == "auto":
                 if best_node:
@@ -442,7 +448,12 @@ class Handler(BaseHTTPRequestHandler):
                     auto_routed = True
 
         node = NODES[final_node]
-        meta = json.dumps({"nativeOf": owner_id}, separators=(",", ":")) if owner_id else ""
+        meta_obj = {}
+        if owner_id:
+            meta_obj["nativeOf"] = owner_id
+        if owner_client_id:
+            meta_obj["ownerClientId"] = owner_client_id
+        meta = json.dumps(meta_obj, separators=(",", ":")) if meta_obj else ""
         identity = f"{name}#{secrets.token_hex(2)}"
         token = make_livekit_jwt(
             node["api_key"],
@@ -451,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
             name,
             room,
             metadata=meta,
-            can_subscribe=(not owner_id),
+            can_subscribe=(not owner_id and not owner_client_id),
         )
         self._send_json(200, {
             "token": token,
