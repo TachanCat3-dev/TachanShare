@@ -1289,11 +1289,18 @@ func runMultiProcessVoiceExcludedMixer(
 					nSamples := int(numFrames) * channels
 					isSilent := (flags&audclntBufferFlagsSilent) != 0 || dataPtr == nil
 					if isSilent {
-						// Append silence only if already primed; avoids hoarding idle zeros.
+						// Append silence only if already primed; avoid per-packet heap allocation.
 						if st.primed {
 							prev := len(st.fifo)
-							st.fifo = append(st.fifo, make([]float32, nSamples)...)
-							_ = prev
+							need := prev + nSamples
+							if cap(st.fifo) < need {
+								grown := make([]float32, need, max(need, cap(st.fifo)*2))
+								copy(grown, st.fifo)
+								st.fifo = grown
+							} else {
+								st.fifo = st.fifo[:need]
+								clear(st.fifo[prev:need])
+							}
 						}
 					} else {
 						src := unsafe.Slice((*float32)(unsafe.Pointer(dataPtr)), nSamples)
@@ -1560,50 +1567,42 @@ func runWASAPILoopback(
 		}
 	}
 
-	if audioClient == nil {
-		var enumerator *immDeviceEnumerator
-		hr, _, _ = procCoCreateInstance.Call(
-			uintptr(unsafe.Pointer(&clsidMMDeviceEnumerator)),
-			0,
-			uintptr(clsctxAll),
-			uintptr(unsafe.Pointer(&iidIMMDeviceEnumerator)),
-			uintptr(unsafe.Pointer(&enumerator)),
-		)
-		if hrFailed(hr) || enumerator == nil {
-			readyCh <- wasapiInitResult{err: fmt.Errorf("CoCreateInstance(MMDeviceEnumerator) failed: 0x%08X", uint32(hr))}
-			return
+	var defaultEnumerator *immDeviceEnumerator
+	openDefaultEndpoint := func() (*iAudioClient, *iAudioCaptureClient, wasapiAudioFormat, error) {
+		if defaultEnumerator == nil {
+			hr, _, _ = procCoCreateInstance.Call(
+				uintptr(unsafe.Pointer(&clsidMMDeviceEnumerator)),
+				0,
+				uintptr(clsctxAll),
+				uintptr(unsafe.Pointer(&iidIMMDeviceEnumerator)),
+				uintptr(unsafe.Pointer(&defaultEnumerator)),
+			)
+			if hrFailed(hr) || defaultEnumerator == nil {
+				return nil, nil, wasapiAudioFormat{}, fmt.Errorf("CoCreateInstance(MMDeviceEnumerator) failed: 0x%08X", uint32(hr))
+			}
 		}
-		defer enumerator.Release()
-
-		device, err := enumerator.GetDefaultAudioEndpoint(eRender, eConsole)
+		device, err := defaultEnumerator.GetDefaultAudioEndpoint(eRender, eConsole)
 		if err != nil {
-			readyCh <- wasapiInitResult{err: err}
-			return
+			return nil, nil, wasapiAudioFormat{}, err
 		}
 		defer device.Release()
 
 		devClient, err := device.ActivateAudioClient()
 		if err != nil {
-			readyCh <- wasapiInitResult{err: err}
-			return
+			return nil, nil, wasapiAudioFormat{}, err
 		}
-		audioClient = devClient
-
-		fmtPtr, err := audioClient.GetMixFormat()
+		fmtPtr, err := devClient.GetMixFormat()
 		if err != nil {
-			audioClient.Release()
-			readyCh <- wasapiInitResult{err: err}
-			return
+			devClient.Release()
+			return nil, nil, wasapiAudioFormat{}, err
 		}
 		parsedFmt, parseErr := parseWaveFormat(fmtPtr)
 		if parseErr != nil {
 			procCoTaskMemFree.Call(uintptr(unsafe.Pointer(fmtPtr)))
-			audioClient.Release()
-			readyCh <- wasapiInitResult{err: parseErr}
-			return
+			devClient.Release()
+			return nil, nil, wasapiAudioFormat{}, parseErr
 		}
-
-		initErr := audioClient.Initialize(
+		initErr := devClient.Initialize(
 			audclntShareModeShared,
 			audclntStreamFlagsLoopback,
 			wasapiBufferDuration100ns,
@@ -1612,20 +1611,48 @@ func runWASAPILoopback(
 		)
 		procCoTaskMemFree.Call(uintptr(unsafe.Pointer(fmtPtr)))
 		if initErr != nil {
-			audioClient.Release()
-			readyCh <- wasapiInitResult{err: initErr}
+			devClient.Release()
+			return nil, nil, wasapiAudioFormat{}, initErr
+		}
+		capClient, err := devClient.GetCaptureClient()
+		if err != nil {
+			devClient.Release()
+			return nil, nil, wasapiAudioFormat{}, err
+		}
+		return devClient, capClient, parsedFmt, nil
+	}
+	defer func() {
+		if defaultEnumerator != nil {
+			defaultEnumerator.Release()
+		}
+	}()
+
+	var captureClient *iAudioCaptureClient
+	if audioClient == nil {
+		var err error
+		audioClient, captureClient, format, err = openDefaultEndpoint()
+		if err != nil {
+			readyCh <- wasapiInitResult{err: err}
 			return
 		}
-		format = parsedFmt
+	} else {
+		var err error
+		captureClient, err = audioClient.GetCaptureClient()
+		if err != nil {
+			audioClient.Release()
+			readyCh <- wasapiInitResult{err: err}
+			return
+		}
 	}
-	defer audioClient.Release()
-
-	captureClient, err := audioClient.GetCaptureClient()
-	if err != nil {
-		readyCh <- wasapiInitResult{err: err}
-		return
-	}
-	defer captureClient.Release()
+	defer func() {
+		if captureClient != nil {
+			captureClient.Release()
+		}
+		if audioClient != nil {
+			audioClient.Stop()
+			audioClient.Release()
+		}
+	}()
 
 	readyCh <- wasapiInitResult{format: format, mode: captureMode}
 
@@ -1644,7 +1671,6 @@ func runWASAPILoopback(
 		onFatal()
 		return
 	}
-	defer audioClient.Stop()
 
 	log.Printf("[audio] WASAPI loopback started [%s]: %s %dHz %dch (%d bytes/frame)",
 		captureMode, format.ffmpegFmt, format.sampleRate, format.channels, format.frameBytes)
@@ -1683,8 +1709,42 @@ func runWASAPILoopback(
 			for {
 				packetFrames, hrNext := captureClient.GetNextPacketSize()
 				if hr32Failed(hrNext) {
-					if hrNext == hrAudclntEDeviceInvalidat {
-						log.Printf("[audio] default render device invalidated (0x%08X), stopping desktop audio", hrNext)
+					if hrNext == hrAudclntEDeviceInvalidat && captureMode == "desktop-all" {
+						log.Printf("[audio] default render device invalidated (0x%08X), attempting seamless hot-swap...", hrNext)
+						captureClient.Release()
+						captureClient = nil
+						audioClient.Stop()
+						audioClient.Release()
+						audioClient = nil
+						reopened := false
+						for attempt := 0; attempt < 6; attempt++ {
+							select {
+							case <-ctx.Done():
+								return
+							case <-time.After(500 * time.Millisecond):
+							}
+							nc, ncap, nfmt, rerr := openDefaultEndpoint()
+							if rerr == nil && nfmt == format {
+								if serr := nc.Start(); serr == nil {
+									audioClient = nc
+									captureClient = ncap
+									reopened = true
+									log.Printf("[audio] hot-swapped to new default render device seamlessly")
+									break
+								}
+								ncap.Release()
+								nc.Release()
+							} else if rerr == nil {
+								ncap.Release()
+								nc.Release()
+								log.Printf("[audio] new default render device format changed (%dHz/%dch/%s -> %dHz/%dch/%s), stopping",
+									format.sampleRate, format.channels, format.ffmpegFmt, nfmt.sampleRate, nfmt.channels, nfmt.ffmpegFmt)
+								break
+							}
+						}
+						if reopened {
+							break
+						}
 					} else {
 						log.Printf("[audio] GetNextPacketSize failed: 0x%08X", hrNext)
 					}

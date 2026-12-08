@@ -96,7 +96,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DTACHAN_CAPTURE_EX
   /link /OPT:REF /OPT:ICF ^
   "%OPUS_LIB%" ^
   d3d11.lib dxgi.lib mfplat.lib mfuuid.lib mf.lib strmiids.lib ^
-  ole32.lib oleaut32.lib user32.lib windowsapp.lib avrt.lib
+  ole32.lib oleaut32.lib user32.lib windowsapp.lib avrt.lib winmm.lib
 if errorlevel 1 exit /b 1
 
 REM Copy DLL into parent client/ folder so Go can embed it with `-tags embed_native_dll`

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
@@ -35,11 +36,14 @@ import (
 	"github.com/livekit/mediatransportutil/pkg/pacer"
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
+	dtlsElliptic "github.com/pion/dtls/v3/pkg/crypto/elliptic"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
+	"github.com/pion/interceptor/pkg/flexfec"
 	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/pion/webrtc/v4/pkg/media/h264reader"
@@ -92,6 +96,7 @@ type SessionState struct {
 	audio         bool
 	mbps          int
 	lim           string
+	lastError     string
 	targetType    string
 	targetLabel   string
 	roomURL       string
@@ -108,6 +113,7 @@ type SessionState struct {
 }
 
 func (s *SessionState) snapshot() map[string]any {
+	_, exeHash := getSelfExeInfo()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	regOk, regCmd := isProtocolRegistered()
@@ -122,6 +128,7 @@ func (s *SessionState) snapshot() map[string]any {
 		"audio":       s.audio,
 		"mbps":        s.mbps,
 		"lim":         s.lim,
+		"lastError":   s.lastError,
 		"targetType":  s.targetType,
 		"targetLabel": s.targetLabel,
 		"room":        s.roomName,
@@ -130,7 +137,57 @@ func (s *SessionState) snapshot() map[string]any {
 		"autoExit":    s.autoExit,
 		"registered":  regOk,
 		"regCommand":  regCmd,
+		"exeSha256":   exeHash,
+		"selfUpdate":  true,
 	}
+}
+
+var (
+	selfExeOnce sync.Once
+	selfExePath string
+	selfExeHash string
+)
+
+func getSelfExeInfo() (string, string) {
+	selfExeOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			return
+		}
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+			exe = resolved
+		}
+		selfExePath = exe
+		f, err := os.Open(exe)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err == nil {
+			selfExeHash = hex.EncodeToString(h.Sum(nil))
+		}
+	})
+	return selfExePath, selfExeHash
+}
+
+func cleanupOldExe() {
+	exePath, _ := getSelfExeInfo()
+	if exePath == "" {
+		return
+	}
+	oldPath := exePath + ".old"
+	if _, err := os.Stat(oldPath); err != nil {
+		return
+	}
+	go func() {
+		for i := 0; i < 15; i++ {
+			if err := os.Remove(oldPath); err == nil || os.IsNotExist(err) {
+				return
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+	}()
 }
 
 func setupLogging() {
@@ -327,7 +384,6 @@ func selectEncoder(ffmpegPath, reqCodec string) encoderChoice {
 		candidates = append(candidates, h264List...)
 	default:
 		candidates = append(candidates, av1List...)
-		candidates = append(candidates, h265List...)
 		candidates = append(candidates, h264List...)
 	}
 
@@ -422,7 +478,7 @@ func buildFFmpegArgs(cfg ShareConfig, ffmpegPath string, gopMs int) ([]string, i
 	buf := fmt.Sprintf("%dk", max(300, encKbps*3/fps))
 	// Dynamic GOP: 2s when link is clean (low burst), tightening to 1s / 0.5s under congestion
 	// so viewers recover from dropped packets in <=0.5-1s even without on-demand FFmpeg PLI.
-	if gopMs <= 0 {
+	if gopMs <= 0 || gopMs > 2000 {
 		gopMs = 2000
 	}
 	gopFrames := max(15, (fps*gopMs+500)/1000)
@@ -535,21 +591,25 @@ func buildFFmpegArgs(cfg ShareConfig, ffmpegPath string, gopMs int) ([]string, i
 // This eliminates FFmpeg pipe scheduling jitter (micro-judder) and prevents server-sdk-go's
 // <1ms clamping from drifting the video RTP clock ahead of real time & audio.
 type rtpPllClock struct {
-	fps          int
-	nominalTicks float64
-	started      bool
-	startWall    time.Time
-	curFloat     float64
-	lastUint     uint32
+	fps              int
+	nominalTicks     float64
+	emaIntervalTicks float64
+	started          bool
+	startWall        time.Time
+	lastWall         time.Time
+	curFloat         float64
+	lastUint         uint32
 }
 
 func newRTPPllClock(fps int) *rtpPllClock {
 	if fps <= 0 {
 		fps = 60
 	}
+	nom := 90000.0 / float64(fps)
 	return &rtpPllClock{
-		fps:          fps,
-		nominalTicks: 90000.0 / float64(fps),
+		fps:              fps,
+		nominalTicks:     nom,
+		emaIntervalTicks: nom,
 	}
 }
 
@@ -559,31 +619,46 @@ func (c *rtpPllClock) setFPS(fps int) {
 	}
 	c.fps = fps
 	c.nominalTicks = 90000.0 / float64(fps)
+	c.emaIntervalTicks = c.nominalTicks
 }
 
 func (c *rtpPllClock) next(now time.Time) uint32 {
 	const (
 		baseRTP     = 100000.0
 		minStep     = 180.0   // 2ms minimum forward step (strictly > 1ms Duration floor)
-		maxGentle   = 15.0    // <=0.167ms/frame gentle PLL trim (invisible judder, zero long-term drift)
-		snapThresh  = 22500.0 // >250ms real capture pause -> recover back to wall clock quickly
-		maxSnapStep = 45000.0 // cap single-frame jump at 500ms
+		maxGentle   = 450.0   // <=5ms/frame gentle trim around adaptive EMA interval
+		snapThresh  = 2700.0  // >30ms real drift -> track wall clock smoothly instead of waiting for 250ms jump
+		maxSnapStep = 90000.0 // cap single-frame jump at 1000ms
 	)
 	if !c.started {
 		c.started = true
 		c.startWall = now
+		c.lastWall = now
+		if c.emaIntervalTicks <= 0 {
+			c.emaIntervalTicks = c.nominalTicks
+		}
 		c.curFloat = baseRTP
 		c.lastUint = uint32(baseRTP)
 		return c.lastUint
 	}
 
+	dtTicks := now.Sub(c.lastWall).Seconds() * 90000.0
+	c.lastWall = now
+	emaSample := dtTicks
+	if emaSample < minStep {
+		emaSample = minStep
+	} else if emaSample > 18000.0 {
+		emaSample = 18000.0
+	}
+	c.emaIntervalTicks = c.emaIntervalTicks*0.8 + emaSample*0.2
+
 	wallRTP := baseRTP + now.Sub(c.startWall).Seconds()*90000.0
-	expected := c.curFloat + c.nominalTicks
+	expected := c.curFloat + c.emaIntervalTicks
 	errTicks := wallRTP - expected
 
 	var step float64
 	if math.Abs(errTicks) > snapThresh {
-		step = c.nominalTicks + errTicks
+		step = wallRTP - c.curFloat
 		if step < minStep {
 			step = minStep
 		}
@@ -591,13 +666,13 @@ func (c *rtpPllClock) next(now time.Time) uint32 {
 			step = maxSnapStep
 		}
 	} else {
-		adj := errTicks * 0.02
+		adj := errTicks * 0.15
 		if adj > maxGentle {
 			adj = maxGentle
 		} else if adj < -maxGentle {
 			adj = -maxGentle
 		}
-		step = c.nominalTicks + adj
+		step = c.emaIntervalTicks + adj
 		if step < minStep {
 			step = minStep
 		}
@@ -850,6 +925,168 @@ func (f *rtcpCongestionFactory) NewInterceptor(_ string) (interceptor.Intercepto
 	return &rtcpCongestionInterceptor{mon: f.mon}, nil
 }
 
+type adaptiveFlexFECController struct {
+	mediaPackets atomic.Int32
+	fecPackets   atomic.Int32
+	fecSent      atomic.Int64
+	bound        atomic.Bool
+	fecPT        atomic.Uint32
+	fecSSRC      atomic.Uint32
+}
+
+func (c *adaptiveFlexFECController) setRatio(mediaN, fecN int) {
+	if mediaN <= 0 || fecN <= 0 {
+		c.mediaPackets.Store(0)
+		c.fecPackets.Store(0)
+		return
+	}
+	c.mediaPackets.Store(int32(mediaN))
+	c.fecPackets.Store(int32(fecN))
+}
+
+func (c *adaptiveFlexFECController) currentPct() int {
+	m := int(c.mediaPackets.Load())
+	f := int(c.fecPackets.Load())
+	if m <= 0 || f <= 0 {
+		return 0
+	}
+	return int(math.Round(float64(f) * 100.0 / float64(m)))
+}
+
+func (c *adaptiveFlexFECController) snapshotSent() int64 {
+	return c.fecSent.Swap(0)
+}
+
+type adaptiveFlexFECFactory struct {
+	ctrl *adaptiveFlexFECController
+}
+
+func (f *adaptiveFlexFECFactory) NewInterceptor(_ string) (interceptor.Interceptor, error) {
+	return &adaptiveFlexFECInterceptor{
+		ctrl:    f.ctrl,
+		encFac:  flexfec.FlexEncoder03Factory{},
+		streams: make(map[uint32]*flexFECStreamState),
+	}, nil
+}
+
+type flexFECStreamState struct {
+	mu           sync.Mutex
+	encoder      flexfec.FlexEncoder
+	packetBuffer []rtp.Packet
+	lastSeq      uint16
+	hasLastSeq   bool
+	errLogCount  int
+}
+
+type adaptiveFlexFECInterceptor struct {
+	interceptor.NoOp
+	ctrl    *adaptiveFlexFECController
+	encFac  flexfec.EncoderFactory
+	mu      sync.Mutex
+	streams map[uint32]*flexFECStreamState
+}
+
+func (fi *adaptiveFlexFECInterceptor) BindLocalStream(
+	info *interceptor.StreamInfo, writer interceptor.RTPWriter,
+) interceptor.RTPWriter {
+	if info == nil || info.PayloadTypeForwardErrorCorrection == 0 || info.SSRCForwardErrorCorrection == 0 {
+		return writer
+	}
+	if !strings.HasPrefix(strings.ToLower(info.MimeType), "video/") {
+		return writer
+	}
+	mediaSSRC := info.SSRC
+	st := &flexFECStreamState{
+		encoder:      fi.encFac.NewEncoder(info.PayloadTypeForwardErrorCorrection, info.SSRCForwardErrorCorrection),
+		packetBuffer: make([]rtp.Packet, 0, 16),
+	}
+	fi.mu.Lock()
+	fi.streams[mediaSSRC] = st
+	fi.mu.Unlock()
+
+	if fi.ctrl != nil {
+		fi.ctrl.bound.Store(true)
+		fi.ctrl.fecPT.Store(uint32(info.PayloadTypeForwardErrorCorrection))
+		fi.ctrl.fecSSRC.Store(info.SSRCForwardErrorCorrection)
+	}
+	log.Printf("[flexfec] bound video ssrc=%d mime=%s fecPT=%d fecSSRC=%d",
+		mediaSSRC, info.MimeType, info.PayloadTypeForwardErrorCorrection, info.SSRCForwardErrorCorrection)
+
+	return interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
+		n, err := writer.Write(header, payload, attributes)
+		if err != nil || fi.ctrl == nil || header == nil || header.SSRC != mediaSSRC {
+			return n, err
+		}
+		mediaN := int(fi.ctrl.mediaPackets.Load())
+		fecN := int(fi.ctrl.fecPackets.Load())
+		if mediaN <= 0 || fecN <= 0 {
+			st.mu.Lock()
+			if len(st.packetBuffer) > 0 {
+				st.packetBuffer = st.packetBuffer[:0]
+			}
+			st.mu.Unlock()
+			return n, nil
+		}
+
+		plCopy := make([]byte, len(payload))
+		copy(plCopy, payload)
+		pkt := rtp.Packet{
+			Header:  header.Clone(),
+			Payload: plCopy,
+		}
+
+		var fecPkts []rtp.Packet
+		skipPkt := false
+		st.mu.Lock()
+		if st.hasLastSeq {
+			diff := int16(header.SequenceNumber - st.lastSeq)
+			if diff <= 0 {
+				skipPkt = true
+			} else if diff > 1 {
+				st.packetBuffer = st.packetBuffer[:0]
+			}
+		}
+		if !skipPkt {
+			st.lastSeq = header.SequenceNumber
+			st.hasLastSeq = true
+			st.packetBuffer = append(st.packetBuffer, pkt)
+			if len(st.packetBuffer) >= mediaN {
+				fecPkts = st.encoder.EncodeFec(st.packetBuffer, uint32(fecN))
+				st.packetBuffer = st.packetBuffer[:0]
+			}
+		}
+		st.mu.Unlock()
+		if skipPkt {
+			return n, nil
+		}
+
+		for i := range fecPkts {
+			hdr := fecPkts[i].Header
+			if _, ferr := writer.Write(&hdr, fecPkts[i].Payload, attributes); ferr == nil {
+				fi.ctrl.fecSent.Add(1)
+			} else {
+				st.mu.Lock()
+				st.errLogCount++
+				ec := st.errLogCount
+				st.mu.Unlock()
+				if ec <= 3 {
+					log.Printf("[flexfec] write error: %v", ferr)
+				}
+			}
+		}
+		return n, nil
+	})
+}
+
+func (fi *adaptiveFlexFECInterceptor) UnbindLocalStream(info *interceptor.StreamInfo) {
+	if info == nil {
+		return
+	}
+	fi.mu.Lock()
+	delete(fi.streams, info.SSRC)
+	fi.mu.Unlock()
+}
+
 type viewerCongestionReport struct {
 	Type        string  `json:"t"`
 	Target      string  `json:"target"`
@@ -865,33 +1102,48 @@ type viewerCongestionReport struct {
 // over LiveKit DataChannel so TachanShare reacts even when publisher->SFU uplink has 0% loss
 // but SFU->viewer downlink is saturated (e.g. cross-ocean 30M VPS bottleneck).
 type viewerCongestionMonitor struct {
-	mu       sync.Mutex
-	reports  int
-	maxLoss  float64
-	freezes  int
-	maxNack  int
+	mu     sync.Mutex
+	byPeer map[string]viewerCongestionReport
 }
 
-func (m *viewerCongestionMonitor) record(r viewerCongestionReport) {
+func (m *viewerCongestionMonitor) record(senderID string, r viewerCongestionReport) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.reports++
-	if r.LossPct > m.maxLoss {
-		m.maxLoss = r.LossPct
+	if m.byPeer == nil {
+		m.byPeer = make(map[string]viewerCongestionReport)
 	}
-	if r.FreezeDelta > 0 {
-		m.freezes += r.FreezeDelta
+	if senderID == "" {
+		senderID = "_anon"
 	}
-	if r.NackDelta > m.maxNack {
-		m.maxNack = r.NackDelta
+	cur := m.byPeer[senderID]
+	if r.LossPct > cur.LossPct {
+		cur.LossPct = r.LossPct
 	}
+	if r.FreezeDelta > cur.FreezeDelta {
+		cur.FreezeDelta = r.FreezeDelta
+	}
+	if r.NackDelta > cur.NackDelta {
+		cur.NackDelta = r.NackDelta
+	}
+	m.byPeer[senderID] = cur
 }
 
-func (m *viewerCongestionMonitor) snapshotAndReset() (reports int, maxLoss float64, freezes int, maxNack int) {
+func (m *viewerCongestionMonitor) snapshotAndReset() (reports int, maxLoss float64, maxFreezes int, maxNack int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	reports, maxLoss, freezes, maxNack = m.reports, m.maxLoss, m.freezes, m.maxNack
-	m.reports, m.maxLoss, m.freezes, m.maxNack = 0, 0, 0, 0
+	reports = len(m.byPeer)
+	for _, r := range m.byPeer {
+		if r.LossPct > maxLoss {
+			maxLoss = r.LossPct
+		}
+		if r.FreezeDelta > maxFreezes {
+			maxFreezes = r.FreezeDelta
+		}
+		if r.NackDelta > maxNack {
+			maxNack = r.NackDelta
+		}
+	}
+	clear(m.byPeer)
 	return
 }
 
@@ -1080,11 +1332,11 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	stopPrio := boostProcessPriority()
 	defer stopPrio()
 
-	// Discord-style slow-start: begin native streams at <=5 Mbps when user target > 6 Mbps
-	// so GCC TWCC can probe real cross-border headroom before ramping up, avoiding cold bufferbloat.
+	// Gentle slow-start: begin native streams at <=10 Mbps when user target > 10 Mbps
+	// so GCC TWCC can probe cross-border headroom without starving initial quality.
 	slowStartKbps := cfg.Mbps * 1000
-	if slowStartKbps > 6000 {
-		slowStartKbps = 5000
+	if slowStartKbps > 10000 {
+		slowStartKbps = 10000
 	}
 	maxNodeBps := cfg.Mbps * 1_000_000
 	if tr.MaxBitrate > maxNodeBps {
@@ -1108,19 +1360,25 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	}
 	congMon := &rtcpCongestionMonitor{}
 	rxMon := &viewerCongestionMonitor{}
+	fecCtrl := &adaptiveFlexFECController{}
+	// Warm up with 10% FlexFEC-03 for first 6s to protect initial IDR, then drop to 0% on clean links.
+	fecCtrl.setRatio(10, 1)
+	fecHoldUntil := time.Now().Add(6 * time.Second)
 	var (
 		gccTargetKbps   atomic.Int64
+		gccSmoothKbps   atomic.Int64
 		gccActive       atomic.Bool
 		gccLastUpdateNs atomic.Int64
 	)
 	gccTargetKbps.Store(int64(slowStartKbps))
+	gccSmoothKbps.Store(int64(slowStartKbps))
 
 	interceptors := []interceptor.Factory{&rtcpCongestionFactory{mon: congMon}}
 	ccFactory, ccErr := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
 		return gcc.NewSendSideBWE(
 			gcc.SendSideBWEPacer(gcc.NewNoOpPacer()),
 			gcc.SendSideBWEInitialBitrate(slowStartKbps*1000),
-			gcc.SendSideBWEMinBitrate(1_500_000),
+			gcc.SendSideBWEMinBitrate(2_500_000),
 			gcc.SendSideBWEMaxBitrate(maxNodeBps),
 		)
 	})
@@ -1132,24 +1390,43 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					return
 				}
 				k := int64(bps / 1000)
-				if k < 1500 {
-					k = 1500
+				if k < 2500 {
+					k = 2500
 				}
 				gccTargetKbps.Store(k)
+				prev := gccSmoothKbps.Load()
+				if prev <= 0 {
+					gccSmoothKbps.Store(k)
+				} else {
+					// Smooth out transient cross-ocean delay-gradient spikes (EWMA)
+					smoothed := int64(math.Round(float64(prev)*0.78 + float64(k)*0.22))
+					if smoothed < 2500 {
+						smoothed = 2500
+					}
+					gccSmoothKbps.Store(smoothed)
+				}
 				gccActive.Store(true)
 				gccLastUpdateNs.Store(time.Now().UnixNano())
 			})
 		})
-		// Register cc BEFORE twccHdr so Pion Chain.BindLocalStream builds:
-		// nackResp -> pacer -> twccHdr (stamps TWCC seq#) -> cc (records OnSent(now)) -> socket.
-		interceptors = append(interceptors, ccFactory, twccHdrFactory)
-		log.Printf("[gcc] TWCC SendSideBWE enabled (init=%dkbps min=1500kbps max=%dkbps)", slowStartKbps, maxNodeBps/1000)
+		// Register flexfec BEFORE cc and twccHdr so Pion Chain.BindLocalStream builds:
+		// nackResp -> pacer -> twccHdr (stamps TWCC seq#) -> cc (OnSent on mediaSSRC) -> flexfec (XORs final wire RTP & writes media + fecSSRC directly to SRTP) -> rtcpCongestion -> socket.
+		interceptors = append(interceptors, &adaptiveFlexFECFactory{ctrl: fecCtrl}, ccFactory, twccHdrFactory)
+		log.Printf("[gcc] TWCC SendSideBWE enabled (init=%dkbps min=2500kbps max=%dkbps, adaptive FlexFEC-03 ready)", slowStartKbps, maxNodeBps/1000)
 	} else {
+		interceptors = append(interceptors, &adaptiveFlexFECFactory{ctrl: fecCtrl})
 		log.Printf("[gcc] disabled (ccErr=%v twccErr=%v)", ccErr, twccErr)
 	}
 
+	roomCtx, roomCancel := context.WithCancel(ctx)
+	defer roomCancel()
+
 	var localIdentity atomic.Value
 	roomCb := &lksdk.RoomCallback{
+		OnDisconnected: func() {
+			log.Printf("[livekit] disconnected from room %s (%s)", tr.Room, tr.NodeShort)
+			roomCancel()
+		},
 		ParticipantCallback: lksdk.ParticipantCallback{
 			OnDataPacket: func(data lksdk.DataPacket, params lksdk.DataReceiveParams) {
 				udp, ok := data.(*lksdk.UserDataPacket)
@@ -1170,20 +1447,47 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				if params.SenderIdentity != "" && myID != "" && params.SenderIdentity == myID {
 					return
 				}
-				rxMon.record(msg)
+				rxMon.record(params.SenderIdentity, msg)
 			},
 		},
 	}
-	room, err := lksdk.ConnectToRoomWithToken(
-		tr.WsURL,
-		tr.Token,
-		roomCb,
-		lksdk.WithAutoSubscribe(false),
-		lksdk.WithRetransmitBufferSize(8192),
-		lksdk.WithPacer(pacerFactory),
-		lksdk.WithIncludeDefaultInterceptors(true),
-		lksdk.WithInterceptors(interceptors),
-	)
+	var room *lksdk.Room
+	for attempt := 1; attempt <= 2; attempt++ {
+		room, err = lksdk.ConnectToRoomWithToken(
+			tr.WsURL,
+			tr.Token,
+			roomCb,
+			lksdk.WithAutoSubscribe(false),
+			lksdk.WithConnectTimeout(15*time.Second),
+			lksdk.WithDTLSEllipticCurves(dtlsElliptic.X25519, dtlsElliptic.P256),
+			lksdk.WithRetransmitBufferSize(8192),
+			lksdk.WithCodecs([]livekit.Codec{
+				{Mime: webrtc.MimeTypeOpus},
+				{Mime: webrtc.MimeTypeAV1},
+				{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032"},
+				{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"},
+				{Mime: webrtc.MimeTypeH265},
+				{Mime: webrtc.MimeTypeVP8},
+				{Mime: webrtc.MimeTypeVP9, FmtpLine: "profile-id=0"},
+				{Mime: webrtc.MimeTypeFlexFEC03, FmtpLine: "repair-window=10000000"},
+			}),
+			lksdk.WithPacer(pacerFactory),
+			lksdk.WithIncludeDefaultInterceptors(true),
+			lksdk.WithInterceptors(interceptors),
+		)
+		if err == nil || ctx.Err() != nil || attempt == 2 {
+			break
+		}
+		log.Printf("[livekit] connect attempt %d failed (%v), retrying in 1s...", attempt, err)
+		state.mu.Lock()
+		state.status = fmt.Sprintf("连接 %s 超时，正在重试...", tr.NodeShort)
+		state.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(1 * time.Second):
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("连接 LiveKit 失败: %w", err)
 	}
@@ -1332,8 +1636,8 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		if activeNative == nil {
 			return false
 		}
-		if nextKbps < 1500 {
-			nextKbps = 1500
+		if nextKbps < 2500 {
+			nextKbps = 2500
 		}
 		if err := activeNative.SetBitrate(int32(nextKbps)); err != nil {
 			log.Printf("[native-dll] SetBitrate(%dkbps) failed: %v", nextKbps, err)
@@ -1606,7 +1910,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	rxCapKbps := userTargetKbps
 	appliedKbps := slowStartKbps
 	effectiveMbps := curCfg.Mbps
-	gopMs := 2000
+	gopMs := 6000
 	limText := ""
 	if appliedKbps < userTargetKbps {
 		limText = fmt.Sprintf("慢启动→%s", formatBitrateTag(appliedKbps))
@@ -1614,7 +1918,13 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	congStreak := 0
 	quietStreak := 0
 	cleanStreak := 0
+	recentUpLossPct := 0.0
+	recentUpNackPct := 0.0
 	cooldownUntil := time.Now().Add(4 * time.Second)
+	sessionStartAt := time.Now()
+	lastGccApplyAt := time.Now()
+	ceilingKbps := 0
+	ceilingExpiresAt := time.Time{}
 
 	if err := startVideo(curCfg, appliedKbps, gopMs, limText); err != nil {
 		return err
@@ -1626,36 +1936,52 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	}
 	syncAudio(curCfg.Audio, parseUint64Str(curCfg.HWND))
 
+	nativeFloorKbps := func() int {
+		if userTargetKbps < 2500 {
+			return userTargetKbps
+		}
+		return 2500
+	}
+
 	computeDesiredNativeKbps := func(now time.Time) (int, string) {
+		floorKbps := nativeFloorKbps()
 		desired := userTargetKbps
 		reason := ""
 		if rxCapKbps < desired {
 			desired = rxCapKbps
 			reason = fmt.Sprintf("拥塞保护→%s", formatBitrateTag(desired))
 		}
-		if gccActive.Load() {
+		// Only let Pion GCC throttle below userTarget when actual uplink loss/NACK or viewer congestion exists;
+		// zero-loss cross-ocean delay jitter or low-rate static frames should not pull bitrate down.
+		if gccActive.Load() && (recentUpLossPct >= 1.0 || recentUpNackPct >= 2.0 || rxCapKbps < userTargetKbps) {
 			age := time.Duration(now.UnixNano() - gccLastUpdateNs.Load())
 			if age < 6*time.Second {
 				// Leave 8% headroom for RTP/SRTP + NACK overhead so wire rate stays under GCC capacity.
-				gEff := int(float64(gccTargetKbps.Load()) * 0.92)
-				if gEff < 1500 {
-					gEff = 1500
+				gEff := int(float64(gccSmoothKbps.Load()) * 0.92)
+				if recentUpLossPct < 1.5 && recentUpNackPct < 3.0 {
+					zeroLossFloor := max(floorKbps, userTargetKbps/2)
+					if gEff < zeroLossFloor {
+						gEff = zeroLossFloor
+					}
+				}
+				if gEff < floorKbps {
+					gEff = floorKbps
 				}
 				if gEff < desired {
 					desired = gEff
 					reason = fmt.Sprintf("GCC→%s", formatBitrateTag(desired))
 				}
 			}
-		} else if appliedKbps < desired {
-			// Before first TWCC feedback arrives, gently step slow-start upward so we never stall.
-			step := appliedKbps + 2000
+		}
+		if appliedKbps < desired && rxCapKbps >= userTargetKbps && now.Sub(sessionStartAt) < 12*time.Second {
+			step := appliedKbps + 2500
 			if step < desired {
 				desired = step
-				reason = fmt.Sprintf("慢启动→%s", formatBitrateTag(desired))
+				reason = fmt.Sprintf("慢启动→%s", formatBitrateTag(step))
 			}
 		}
-		if desired < 1500 {
-			desired = 1500
+		if desired < floorKbps {
+			desired = floorKbps
 		}
 		if desired > userTargetKbps {
 			desired = userTargetKbps
@@ -1667,6 +1993,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		return desired, reason
 	}
 
+	fecHoldUntil = time.Now().Add(6 * time.Second)
 	gccTk := time.NewTicker(500 * time.Millisecond)
 	defer gccTk.Stop()
 	tk := time.NewTicker(2 * time.Second)
@@ -1675,8 +2002,11 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 
 	for {
 		select {
-		case <-ctx.Done():
-			return nil
+		case <-roomCtx.Done():
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("与 LiveKit 房间连接已断开")
 
 		case err := <-ffDone:
 			ffDone = nil
@@ -1725,16 +2055,19 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				userTargetKbps = merged.Mbps * 1000
 				rxCapKbps = userTargetKbps
 				effectiveMbps = merged.Mbps
-				gopMs = 2000
+				gopMs = 6000
 				limText = ""
 				congStreak = 0
 				quietStreak = 0
 				cleanStreak = 0
+				ceilingKbps = 0
+				ceilingExpiresAt = time.Time{}
 				cooldownUntil = time.Now().Add(4 * time.Second)
 				congMon.snapshotAndReset()
 				rxMon.snapshotAndReset()
 				if onlyBitrateChanged && applyLiveBitrateKbps(userTargetKbps, "") {
 					appliedKbps = userTargetKbps
+					lastGccApplyAt = time.Now()
 					// 0ms seamless bitrate reconfiguration without restarting capture/encoder
 				} else {
 					appliedKbps = userTargetKbps
@@ -1756,10 +2089,27 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				continue
 			}
 			now := time.Now()
+			upClean := recentUpLossPct < 1.0 && recentUpNackPct < 2.0
+			rampingUp := appliedKbps < userTargetKbps && rxCapKbps >= userTargetKbps && upClean
+			if upClean {
+				minWait := 3 * time.Second
+				if rampingUp {
+					minWait = 2 * time.Second
+				}
+				if !lastGccApplyAt.IsZero() && now.Sub(lastGccApplyAt) < minWait {
+					continue
+				}
+			}
 			desiredKbps, nextLim := computeDesiredNativeKbps(now)
 			diff := desiredKbps - appliedKbps
 			dropThresh := max(250, appliedKbps*8/100)
 			riseThresh := max(400, appliedKbps*10/100)
+			if rampingUp {
+				riseThresh = 1000
+			} else if upClean {
+				dropThresh = max(600, appliedKbps*15/100)
+				riseThresh = max(800, appliedKbps*15/100)
+			}
 			shouldApply := (diff <= -dropThresh) ||
 				(diff >= riseThresh) ||
 				(desiredKbps == userTargetKbps && appliedKbps != userTargetKbps)
@@ -1767,6 +2117,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				if applyLiveBitrateKbps(desiredKbps, nextLim) {
 					appliedKbps = desiredKbps
 					limText = nextLim
+					lastGccApplyAt = now
 				}
 			}
 
@@ -1785,52 +2136,72 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 
 			nackPkts, pliCount, maxFracLost := congMon.snapshotAndReset()
 			rxReports, rxMaxLoss, rxFreezes, rxMaxNack := rxMon.snapshotAndReset()
+			fecSentPkts := fecCtrl.snapshotSent()
 			sentPkts := deltaBytes / 1150
 			if sentPkts < 1 {
 				sentPkts = 1
 			}
 			lossPct := float64(maxFracLost) * 100.0 / 255.0
 			nackPct := float64(nackPkts) * 100.0 / float64(sentPkts)
+			recentUpLossPct = recentUpLossPct*0.4 + lossPct*0.6
+			recentUpNackPct = recentUpNackPct*0.4 + nackPct*0.6
 
 			now := time.Now()
+			if lossPct >= 4.0 || recentUpLossPct >= 3.5 || recentUpNackPct >= 6.0 {
+				fecCtrl.setRatio(8, 2)
+				fecHoldUntil = now.Add(30 * time.Second)
+			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 {
+				fecCtrl.setRatio(10, 2)
+				fecHoldUntil = now.Add(30 * time.Second)
+			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 {
+				fecCtrl.setRatio(10, 1)
+				fecHoldUntil = now.Add(30 * time.Second)
+			} else if now.After(fecHoldUntil) {
+				fecCtrl.setRatio(0, 0)
+			}
 			if now.After(cooldownUntil) {
-				upSevere := (lossPct >= 3.0 && sentPkts >= 60) ||
-					(nackPkts >= 45 && nackPct >= 4.0) ||
-					(pliCount >= 3 && nackPkts >= 25 && nackPct >= 2.0)
-				downSevere := rxMaxLoss >= 3.0 ||
-					rxFreezes >= 2 ||
-					(rxFreezes >= 1 && (rxMaxLoss >= 1.0 || rxMaxNack >= 12)) ||
-					pliCount >= 3
+				upSevere := (lossPct >= 3.5 && sentPkts >= 60) ||
+					(nackPkts >= 50 && nackPct >= 5.0) ||
+					(pliCount >= 3 && nackPkts >= 30 && nackPct >= 3.0)
+				rxNetEvidence := rxMaxLoss >= 0.5 || rxMaxNack >= 8 || nackPct >= 2.0 || lossPct >= 1.0
+				rxNetFreezes := 0
+				if rxNetEvidence {
+					rxNetFreezes = rxFreezes
+				}
+				downSevere := rxMaxLoss >= 3.5 ||
+					rxNetFreezes >= 2 ||
+					(rxNetFreezes >= 1 && (rxMaxLoss >= 1.5 || rxMaxNack >= 35)) ||
+					pliCount >= 4
 				severe := upSevere || downSevere
 
 				if activeNative != nil {
-					// Native 0ms MFT co-controller: smooth kbps step-down down to 1.5 Mbps floor
-					// to protect weak/mobile/cross-ocean viewers even when publisher->SFU uplink is 0% loss.
-					if severe && rxCapKbps > 1500 {
+					floorKbps := nativeFloorKbps()
+					// Native 0ms MFT co-controller: smooth proportional step-down down to 2.5 Mbps floor
+					// without cliff-dropping from GCC dips or getting permanently locked by benign ECMP NACKs.
+					if severe && rxCapKbps > floorKbps {
 						congStreak++
 						quietStreak = 0
 						cleanStreak = 0
-						if congStreak >= 2 {
-							factor := 0.76
-							if rxMaxLoss >= 10.0 || lossPct >= 10.0 {
+						instantDrop := rxNetFreezes >= 2 || rxMaxLoss >= 6.0 || lossPct >= 6.0
+						if congStreak >= 2 || instantDrop {
+							factor := 0.75
+							if rxMaxLoss >= 10.0 || lossPct >= 10.0 || rxNetFreezes >= 2 {
 								factor = 0.62
 							}
-							baseKbps := min(rxCapKbps, appliedKbps)
-							if baseKbps < 1500 {
-								baseKbps = rxCapKbps
-							}
-							nextCap := int(math.Round(float64(baseKbps)*factor/100.0)) * 100
+							nextCap := int(math.Round(float64(rxCapKbps)*factor/100.0)) * 100
 							if nextCap >= rxCapKbps {
-								nextCap = rxCapKbps - 300
+								nextCap = rxCapKbps - 400
 							}
-							if nextCap < 1500 {
-								nextCap = 1500
+							if nextCap < floorKbps {
+								nextCap = floorKbps
 							}
 							if nextCap != rxCapKbps {
 								log.Printf("[congestion] up(loss=%.1f%% nack=%d/%.1f%% pli=%d) rx(rep=%d loss=%.1f%% frz=%d nack=%d) -> rxCap %s->%s",
 									lossPct, nackPkts, nackPct, pliCount, rxReports, rxMaxLoss, rxFreezes, rxMaxNack,
 									formatBitrateTag(rxCapKbps), formatBitrateTag(nextCap))
 								rxCapKbps = nextCap
+								ceilingKbps = nextCap
+								ceilingExpiresAt = now.Add(5 * time.Minute)
 								congStreak = 0
 								quietStreak = 0
 								cleanStreak = 0
@@ -1839,33 +2210,50 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 								if applyLiveBitrateKbps(desiredKbps, nextLim) {
 									appliedKbps = desiredKbps
 									limText = nextLim
+									lastGccApplyAt = now
 								}
 							}
 						}
-					} else if lossPct < 0.8 && nackPct < 1.0 && pliCount == 0 && rxReports == 0 {
+					} else if !severe && lossPct < 1.8 && nackPct < 4.0 && pliCount <= 1 && rxMaxLoss < 1.5 && rxNetFreezes == 0 {
 						quietStreak++
 						if quietStreak >= 2 {
 							congStreak = 0
 						}
 						if rxCapKbps < userTargetKbps {
 							cleanStreak++
-							if cleanStreak >= 6 { // 12s clean -> gently probe viewer cap back up
-								nextCap := int(math.Round(float64(rxCapKbps)*1.18/100.0)) * 100
-								if nextCap <= rxCapKbps {
-									nextCap = rxCapKbps + 400
+							needClean := 12 // 24s without severe loss/freeze -> probe viewer cap gently upward
+							if ceilingKbps > 0 && now.Before(ceilingExpiresAt) && rxCapKbps >= ceilingKbps {
+								needClean = 18 // 36s clean before probing above recent congestion ceiling
+							}
+							if cleanStreak >= needClean {
+								var nextCap int
+								if ceilingKbps > 0 && now.Before(ceilingExpiresAt) {
+									nextCap = int(math.Round(float64(rxCapKbps)*1.08/100.0)) * 100
+									if nextCap > rxCapKbps+500 {
+										nextCap = rxCapKbps + 500
+									}
+									if nextCap < rxCapKbps+300 {
+										nextCap = rxCapKbps + 300
+									}
+								} else {
+									nextCap = int(math.Round(float64(rxCapKbps)*1.20/100.0)) * 100
+									if nextCap < rxCapKbps+600 {
+										nextCap = rxCapKbps + 600
+									}
 								}
 								if nextCap > userTargetKbps {
 									nextCap = userTargetKbps
 								}
-								log.Printf("[congestion] link clean 12s -> probing rxCap %s->%s (target=%s)",
+								log.Printf("[congestion] link clean 24s -> probing rxCap %s->%s (target=%s)",
 									formatBitrateTag(rxCapKbps), formatBitrateTag(nextCap), formatBitrateTag(userTargetKbps))
 								rxCapKbps = nextCap
 								cleanStreak = 0
-								cooldownUntil = now.Add(6 * time.Second)
+								cooldownUntil = now.Add(5 * time.Second)
 								desiredKbps, nextLim := computeDesiredNativeKbps(now)
 								if applyLiveBitrateKbps(desiredKbps, nextLim) {
 									appliedKbps = desiredKbps
 									limText = nextLim
+									lastGccApplyAt = now
 								}
 							}
 						}
@@ -2007,12 +2395,21 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			}
 			gccTag := "-"
 			if gccActive.Load() {
-				gccTag = formatBitrateTag(int(gccTargetKbps.Load()))
+				gccTag = formatBitrateTag(int(gccSmoothKbps.Load()))
 			}
-			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 || gccActive.Load() {
-				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%s gcc=%s rxCap=%s gop=%dms) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
+			fecTag := ""
+			if fecCtrl.bound.Load() {
+				pct := fecCtrl.currentPct()
+				if fecSentPkts > 0 {
+					fecTag = fmt.Sprintf(" fec=%d%%(+%dp)", pct, fecSentPkts)
+				} else {
+					fecTag = fmt.Sprintf(" fec=%d%%", pct)
+				}
+			}
+			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 || gccActive.Load() || fecTag != "" {
+				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%s gcc=%s rxCap=%s gop=%dms%s) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
 					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0,
-					formatBitrateTag(appliedKbps), gccTag, formatBitrateTag(rxCapKbps), gopMs,
+					formatBitrateTag(appliedKbps), gccTag, formatBitrateTag(rxCapKbps), gopMs, fecTag,
 					nackPkts, nackPct, lossPct, pliCount, rxReports, rxMaxLoss, rxFreezes, curEncLabel)
 			} else {
 				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps | %s",
@@ -2165,6 +2562,21 @@ func (g *originGuard) isAllowedOrigin(raw string) bool {
 	ok := g.allowed[norm]
 	g.mu.RUnlock()
 	return ok
+}
+
+func (g *originGuard) listOrigins() []string {
+	if g == nil {
+		return nil
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	out := make([]string, 0, len(g.allowed))
+	for k, ok := range g.allowed {
+		if ok && k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func (g *originGuard) verifyIPCKey(key string) bool {
@@ -2360,6 +2772,7 @@ func openBrowser(u string) {
 func main() {
 	enableDPIAwareness()
 	setupLogging()
+	cleanupOldExe()
 
 	server := flag.String("server", "https://share.example.com", "share web origin")
 	name := flag.String("name", "Host", "display name")
@@ -2380,6 +2793,8 @@ func main() {
 	allowOriginFlag := flag.String("allow-origin", "", "comma-separated allowed web origins for local API")
 	registerOnly := flag.Bool("register-only", false, "register tachanshare:// protocol and exit")
 	unregisterOnly := flag.Bool("unregister", false, "remove tachanshare:// protocol and exit")
+	relaunch := flag.Bool("relaunch", false, "internal: relaunched after self-update")
+	autoExitFlag := flag.Bool("auto-exit", false, "internal: preserve auto-exit after relaunch")
 	flag.Parse()
 
 	if *unregisterOnly {
@@ -2438,31 +2853,47 @@ func main() {
 		return
 	}
 
-	if protoAction == "start" {
-		if protoCfg.Origin != "" {
-			_ = forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true)
-		}
-		if forwardToRunning(*uiPort, "/api/start", protoCfg) {
-			return
-		}
-	} else if protoAction == "picker" {
-		if protoCfg.Origin != "" {
-			if forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true) {
+	if !*relaunch {
+		if protoAction == "start" {
+			if protoCfg.Origin != "" {
+				_ = forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true)
+			}
+			if forwardToRunning(*uiPort, "/api/start", protoCfg) {
 				return
 			}
-		}
-		if forwardToRunning(*uiPort, "/api/ping", nil) {
-			return
-		}
-	} else {
-		if forwardToRunning(*uiPort, "/api/ping", nil) {
-			openBrowser(fmt.Sprintf("http://127.0.0.1:%d", *uiPort))
-			return
+		} else if protoAction == "picker" {
+			if protoCfg.Origin != "" {
+				if forwardToRunningWithKey(*uiPort, "/api/allow-origin", map[string]string{"origin": protoCfg.Origin}, true) {
+					return
+				}
+			}
+			if forwardToRunning(*uiPort, "/api/ping", nil) {
+				return
+			}
+		} else {
+			if forwardToRunning(*uiPort, "/api/ping", nil) {
+				openBrowser(fmt.Sprintf("http://127.0.0.1:%d", *uiPort))
+				return
+			}
 		}
 	}
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *uiPort)
-	ln, err := net.Listen("tcp", addr)
+	var ln net.Listener
+	var err error
+	maxListenAttempts := 1
+	if *relaunch {
+		maxListenAttempts = 20
+	}
+	for attempt := 0; attempt < maxListenAttempts; attempt++ {
+		ln, err = net.Listen("tcp", addr)
+		if err == nil {
+			break
+		}
+		if attempt+1 < maxListenAttempts {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
 	if err != nil {
 		log.Fatalf("listen %s failed: %v", addr, err)
 	}
@@ -2481,7 +2912,7 @@ func main() {
 
 	state := &SessionState{
 		status:        "就绪",
-		autoExit:      protoAction == "picker" && protoCfg.AutoExit,
+		autoExit:      (protoAction == "picker" && protoCfg.AutoExit) || (*relaunch && *autoExitFlag),
 		lastHeartbeat: time.Now().Unix(),
 	}
 
@@ -2563,6 +2994,7 @@ func main() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		state.running = true
+		state.lastError = ""
 		state.autoExit = cfg.AutoExit
 		state.cancel = cancel
 		state.done = done
@@ -2580,7 +3012,9 @@ func main() {
 			state.running = false
 			state.cancel = nil
 			shouldExit := state.autoExit
-			if err != nil && ctx.Err() == nil {
+			hasErr := err != nil && ctx.Err() == nil
+			if hasErr {
+				state.lastError = err.Error()
 				state.status = "已停止: " + err.Error()
 				log.Printf("runShare error: %v", err)
 			} else {
@@ -2588,7 +3022,20 @@ func main() {
 			}
 			state.mu.Unlock()
 			if shouldExit {
-				go shutdownApp()
+				if hasErr {
+					// Give browser heartbeat time to read lastError before auto-exiting.
+					go func() {
+						time.Sleep(6 * time.Second)
+						state.mu.Lock()
+						stillDead := state.gen == myGen && !state.running
+						state.mu.Unlock()
+						if stillDead {
+							shutdownApp()
+						}
+					}()
+				} else {
+					go shutdownApp()
+				}
 			}
 		}()
 		return nil
@@ -2789,6 +3236,214 @@ func main() {
 			shutdownApp()
 		}()
 	})
+	var selfUpdating int32
+	mux.HandleFunc("/api/self-update", func(w http.ResponseWriter, r *http.Request) {
+		if !guard.writeCORS(w, r) {
+			return
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"method not allowed"}`))
+			return
+		}
+		atomic.StoreInt64(&state.lastHeartbeat, time.Now().Unix())
+		if !atomic.CompareAndSwapInt32(&selfUpdating, 0, 1) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"update already in progress"}`))
+			return
+		}
+		writeErr := func(code int, msg string) {
+			atomic.StoreInt32(&selfUpdating, 0)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
+		}
+
+		var req struct {
+			Server string `json:"server"`
+			URL    string `json:"url"`
+			Sha256 string `json:"sha256"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+			writeErr(http.StatusBadRequest, "invalid json")
+			return
+		}
+
+		reqOrigin := normalizeOrigin(r.Header.Get("Origin"))
+		serverBase := strings.TrimSpace(req.Server)
+		if reqOrigin != "" && !guard.isLocalOrigin(reqOrigin) {
+			if serverBase == "" {
+				serverBase = reqOrigin
+			} else if normalizeOrigin(serverBase) != reqOrigin {
+				writeErr(http.StatusForbidden, "server origin mismatch")
+				return
+			}
+		} else if serverBase == "" {
+			writeErr(http.StatusBadRequest, "missing server origin")
+			return
+		}
+		normServer := normalizeOrigin(serverBase)
+		if normServer == "" {
+			writeErr(http.StatusBadRequest, "invalid server origin")
+			return
+		}
+
+		relPath := strings.TrimSpace(req.URL)
+		if relPath == "" {
+			relPath = "/downloads/TachanShare.exe"
+		}
+		if !strings.HasPrefix(relPath, "/downloads/") ||
+			!strings.HasSuffix(strings.ToLower(relPath), ".exe") ||
+			strings.Contains(relPath, "..") ||
+			strings.Contains(relPath, "\\") ||
+			strings.Contains(relPath, "://") {
+			writeErr(http.StatusBadRequest, "invalid download path")
+			return
+		}
+		dlURL := normServer + relPath
+		if normalizeOrigin(dlURL) != normServer {
+			writeErr(http.StatusForbidden, "download origin mismatch")
+			return
+		}
+
+		expectedHash := strings.ToLower(strings.TrimSpace(req.Sha256))
+		if len(expectedHash) != 64 {
+			writeErr(http.StatusBadRequest, "invalid sha256")
+			return
+		}
+		if _, err := hex.DecodeString(expectedHash); err != nil {
+			writeErr(http.StatusBadRequest, "invalid sha256")
+			return
+		}
+
+		exePath, _ := getSelfExeInfo()
+		if exePath == "" {
+			writeErr(http.StatusInternalServerError, "cannot resolve executable path")
+			return
+		}
+
+		trp := http.DefaultTransport.(*http.Transport).Clone()
+		trp.TLSClientConfig = &tls.Config{
+			CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+		}
+		dlClient := &http.Client{Timeout: 90 * time.Second, Transport: trp}
+		resp, err := dlClient.Get(dlURL)
+		if err != nil {
+			writeErr(http.StatusBadGateway, "download failed: "+err.Error())
+			return
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			writeErr(http.StatusBadGateway, fmt.Sprintf("download HTTP %d", resp.StatusCode))
+			return
+		}
+
+		newPath := exePath + ".new"
+		outFile, err := os.OpenFile(newPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			_ = resp.Body.Close()
+			writeErr(http.StatusInternalServerError, "create temp exe failed: "+err.Error())
+			return
+		}
+		hasher := sha256.New()
+		written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(resp.Body, 100<<20))
+		_ = resp.Body.Close()
+		closeErr := outFile.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(newPath)
+			if copyErr != nil {
+				writeErr(http.StatusBadGateway, "write update failed: "+copyErr.Error())
+			} else {
+				writeErr(http.StatusInternalServerError, "flush update failed: "+closeErr.Error())
+			}
+			return
+		}
+		if written < 1<<20 {
+			_ = os.Remove(newPath)
+			writeErr(http.StatusBadGateway, "downloaded file too small")
+			return
+		}
+		var mz [2]byte
+		if fChk, err := os.Open(newPath); err == nil {
+			_, _ = io.ReadFull(fChk, mz[:])
+			_ = fChk.Close()
+		}
+		if mz[0] != 'M' || mz[1] != 'Z' {
+			_ = os.Remove(newPath)
+			writeErr(http.StatusBadGateway, "downloaded file is not a valid PE executable")
+			return
+		}
+		actualHash := hex.EncodeToString(hasher.Sum(nil))
+		if actualHash != expectedHash {
+			_ = os.Remove(newPath)
+			writeErr(http.StatusBadGateway, "sha256 mismatch")
+			return
+		}
+
+		stopCurrent()
+		oldPath := exePath + ".old"
+		_ = os.Remove(oldPath)
+		if err := os.Rename(exePath, oldPath); err != nil {
+			_ = os.Remove(newPath)
+			writeErr(http.StatusInternalServerError, "rename running exe failed: "+err.Error())
+			return
+		}
+		if err := os.Rename(newPath, exePath); err != nil {
+			_ = os.Rename(oldPath, exePath)
+			_ = os.Remove(newPath)
+			writeErr(http.StatusInternalServerError, "activate new exe failed: "+err.Error())
+			return
+		}
+
+		origins := guard.listOrigins()
+		state.mu.Lock()
+		wasAutoExit := state.autoExit
+		state.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":         true,
+			"restarting": true,
+			"sha256":     expectedHash,
+		})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			guard.cleanup()
+			if state.tray != nil {
+				state.tray.remove()
+			}
+			if srv != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				_ = srv.Shutdown(ctx)
+				cancel()
+			}
+			_ = ln.Close()
+
+			relaunchArgs := []string{"-relaunch", "-ui-port", strconv.Itoa(*uiPort)}
+			if wasAutoExit {
+				relaunchArgs = append(relaunchArgs, "-auto-exit")
+			}
+			if len(origins) > 0 {
+				relaunchArgs = append(relaunchArgs, "-allow-origin", strings.Join(origins, ","))
+			}
+			cmd := exec.Command(exePath, relaunchArgs...)
+			configureHiddenCmd(cmd)
+			if err := cmd.Start(); err != nil {
+				log.Printf("[self-update] relaunch failed: %v", err)
+			}
+			os.Exit(0)
+		}()
+	})
 	mux.HandleFunc("/whip", whipMgr.handleHTTP)
 	mux.HandleFunc("/whip/", whipMgr.handleHTTP)
 	mux.HandleFunc("/api/unregister", func(w http.ResponseWriter, r *http.Request) {
@@ -2808,8 +3463,8 @@ func main() {
 
 	if protoAction == "start" {
 		_ = startSession(protoCfg)
-	} else if protoAction == "picker" {
-		// Silent wake for web UI Screen/Window picker; do not open control panel tab.
+	} else if protoAction == "picker" || *relaunch {
+		// Silent wake for web UI Screen/Window picker or post-update relaunch; do not open control panel tab.
 	} else {
 		go func() {
 			time.Sleep(250 * time.Millisecond)

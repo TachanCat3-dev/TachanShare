@@ -98,6 +98,7 @@
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
     }
     .pill strong { color: var(--text); font-weight: 600; }
+    .pill.warn { color: var(--warn); border-color: rgba(210,153,34,.55); background: rgba(210,153,34,.12); }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
     .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(63,185,80,.7); }
     .dot.warn { background: var(--warn); }
@@ -176,6 +177,15 @@
     }
     .badge.stats { font-variant-numeric: tabular-nums; color: #b8c7e0; font-size: 11px; }
     .badge.stats.warn { color: #f2cc60; border-color: rgba(210,153,34,0.45); }
+    .badge.mute-pill {
+      pointer-events: auto; cursor: pointer;
+      background: rgba(210,153,34,0.22); border-color: rgba(210,153,34,0.52); color: #f2cc60;
+      font-size: 11px; font-weight: 500; padding: 3px 9px;
+      transition: background .15s, border-color .15s;
+    }
+    .badge.mute-pill:hover {
+      background: rgba(210,153,34,0.34); border-color: rgba(210,153,34,0.8); color: #ffe08a;
+    }
     .tile-bar {
       position: absolute; left: 10px; right: 10px; bottom: 10px;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -192,6 +202,7 @@
       color: #fff; cursor: pointer;
     }
     .tile-btn:hover { background: rgba(255,255,255,0.18); }
+    .tile-btn.active { background: rgba(47,129,247,0.32); border-color: rgba(47,129,247,0.75); color: #dceeff; }
     .vol { width: 84px; accent-color: var(--accent); cursor: pointer; }
 
     /* Advanced Settings Popover */
@@ -248,6 +259,73 @@
     }
     .member .live.sfu {
       background: rgba(76,141,255,0.2); color: #9ec5ff; border-color: rgba(76,141,255,0.45);
+    }
+    .member.clickable {
+      cursor: pointer; transition: border-color .15s, background .15s;
+    }
+    .member.clickable:hover {
+      border-color: var(--accent); background: #232c40;
+    }
+    .member.watching {
+      border-color: rgba(76,141,255,0.65); background: rgba(76,141,255,0.14);
+    }
+
+    /* Stream Switcher Bar */
+    .stream-switcher {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 8px 16px;
+      background: rgba(19,24,35,0.92); border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .switcher-left {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1;
+    }
+    .switcher-label {
+      font-size: 12px; color: var(--muted); white-space: nowrap;
+    }
+    .switcher-tabs {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .switcher-right {
+      display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+    }
+    .stream-tab {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 11px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); cursor: pointer;
+      transition: background .15s, border-color .15s, color .15s;
+      white-space: nowrap; max-width: 240px;
+    }
+    .stream-tab:hover {
+      border-color: #3a4864; color: var(--text); background: #232c40;
+    }
+    .stream-tab.active {
+      background: rgba(76,141,255,0.18); border-color: var(--accent);
+      color: var(--text); font-weight: 500;
+      box-shadow: 0 0 0 1px rgba(76,141,255,0.22);
+    }
+    .stream-tab .stream-name {
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .stream-tab .stream-tag {
+      font-size: 10px; padding: 1px 5px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); color: var(--muted);
+    }
+    .stream-tab.active .stream-tag {
+      background: rgba(76,141,255,0.24); color: #9ec5ff;
+    }
+    .stream-mode-btn {
+      padding: 5px 10px; border-radius: 8px; font-size: 12px;
+      border: 1px solid var(--border); background: var(--panel-2);
+      color: var(--muted); cursor: pointer; white-space: nowrap;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    .stream-mode-btn:hover {
+      border-color: #3a4864; color: var(--text); background: #232c40;
+    }
+    .stream-mode-btn.active {
+      background: rgba(76,141,255,0.18); border-color: var(--accent); color: #9ec5ff;
     }
 
     /* Turbo Mode Pill Toggle */
@@ -448,6 +526,23 @@
       margin: 0 20px 10px; padding: 8px 12px; border-radius: 8px; font-size: 12px;
       background: rgba(229,83,75,0.14); border: 1px solid rgba(229,83,75,0.4); color: #ffb4ae;
     }
+    .picker-update-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 8px 20px;
+      background: rgba(76, 141, 255, 0.1);
+      border-top: 1px solid rgba(76, 141, 255, 0.22);
+      border-bottom: 1px solid rgba(76, 141, 255, 0.22);
+      font-size: 12px; color: #dbe9ff;
+    }
+    .picker-update-info {
+      display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+    }
+    .picker-update-actions {
+      display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+    }
+    .picker-update-btn {
+      padding: 4px 11px; font-size: 12px; border-radius: 8px;
+    }
     .picker-footer {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 12px; padding: 12px 20px;
@@ -465,6 +560,7 @@
     @media (max-width: 640px) {
       .grid { grid-template-columns: 1fr; }
       .tile-bar { opacity: 1; }
+      .stream-switcher { padding: 8px 12px; }
     }
   </style>
 </head>
@@ -565,7 +661,7 @@
             <div class="adv-row">
               <label for="codec-select">视频编码</label>
               <select id="codec-select" class="ctrl">
-                <option value="auto" selected>自动（优先 GPU 硬编）</option>
+                <option value="auto" selected>自动（优先 AV1 / 回退 H.264）</option>
                 <option value="h265">H.265（HEVC GPU 硬编）</option>
                 <option value="h264">H.264（通用兼容）</option>
                 <option value="vp9">VP9（软编高清晰）</option>
@@ -586,12 +682,20 @@
                 <option value="50000000">50 Mbps（拉满 · 需 200M/500M 节点）</option>
               </select>
             </div>
+            <div class="adv-row">
+              <label for="buffer-select">观看防卡缓冲</label>
+              <select id="buffer-select" class="ctrl">
+                <option value="auto" selected>均衡低延迟（默认 · 自动防冻）</option>
+                <option value="smooth">防卡平滑（+400ms · 抗双轮重传）</option>
+                <option value="cinema">极致防冻（+650ms · 单机/弱网）</option>
+              </select>
+            </div>
             <div class="adv-row" style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;">
               <label>OBS WHIP 推流（直推本房间）</label>
               <button type="button" class="btn" id="btn-copy-whip" style="width:100%;font-size:12px;">复制 OBS WHIP 服务器地址</button>
               <div id="whip-copy-hint" style="font-size:11px;color:var(--muted);line-height:1.45;margin-top:4px;">OBS 推流服务选「WHIP」，服务器粘贴上述地址，Bearer 令牌填房间密码（需本机运行 TachanShare.exe，免额外端口、支持 AV1/H.265/H.264 与游戏捕获）。</div>
             </div>
-            <div class="adv-note">默认已启用 GPU 硬编、自动平滑缓冲、隐藏本地预览（省显卡）及拥塞保护，一般无需手动调整。</div>
+            <div class="adv-note">默认已启用 GPU 硬编、动态 FlexFEC 抗丢包、观看端平滑缓冲（可在视频栏一键切「防卡: 平滑/影院」），一般无需手动调整。</div>
           </div>
         </div>
         <button type="button" class="btn btn-danger" id="btn-leave">退出</button>
@@ -617,11 +721,12 @@
         <button type="button" class="btn" id="btn-dismiss-banner">关闭</button>
       </div>
     </div>
+    <div id="stream-switcher" class="stream-switcher hidden" role="toolbar" aria-label="选择观看的共享画面"></div>
 
     <main class="stage">
       <div id="empty-state" class="empty-state">
-        <h2>当前房间还没有人在共享屏幕</h2>
-        <p>点击右上角 <strong>开始共享屏幕</strong> 即可共享。默认采用 <strong>P2P 直连</strong>（国内延迟低、不耗服务器流量）；如遇校园网/跨国打洞失败或多人观看上行吃紧，可直接在顶部切换为 <strong>服务器中转（SFU）</strong>，共享中可无缝切换无需重选窗口。</p>
+        <h2 id="empty-title">当前房间还没有人在共享屏幕</h2>
+        <p id="empty-desc">点击右上角 <strong>开始共享屏幕</strong> 即可共享。默认采用 <strong>P2P 直连</strong>（国内延迟低、不耗服务器流量）；如遇校园网/跨国打洞失败或多人观看上行吃紧，可直接在顶部切换为 <strong>服务器中转（SFU）</strong>，共享中可无缝切换无需重选窗口。</p>
       </div>
       <div id="stream-grid" class="grid hidden"></div>
     </main>
@@ -641,6 +746,16 @@
         <div class="picker-header-actions">
           <button type="button" class="picker-icon-btn" id="picker-btn-refresh" title="刷新屏幕与窗口列表">↻ 刷新</button>
           <button type="button" class="picker-icon-btn picker-close-btn" id="picker-btn-close" title="关闭" aria-label="关闭">×</button>
+        </div>
+      </div>
+      <div id="picker-update-bar" class="picker-update-bar hidden">
+        <div class="picker-update-info">
+          <span class="dot warn" id="picker-update-dot"></span>
+          <span id="picker-update-text"></span>
+        </div>
+        <div class="picker-update-actions">
+          <button type="button" class="btn btn-primary picker-update-btn" id="picker-btn-update">一键更新</button>
+          <a id="picker-link-download" class="btn picker-update-btn hidden" href="/downloads/TachanShare.exe" download="TachanShare.exe" target="_blank" rel="noopener" style="text-decoration:none;">⬇ 下载新版</a>
         </div>
       </div>
       <div class="picker-tabs" role="tablist">
@@ -669,7 +784,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261206-v10";
+      const PAGE_UI_VERSION = "20261207-v22";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -888,10 +1003,10 @@
       const P2P_TIMEOUT_MS = 5500;
       const RTC_CONFIG = {
         iceServers: [
-          { urls: "stun:stun.miwifi.com:3478" },
           { urls: "stun:stun.chat.bilibili.com:3478" },
+          { urls: "stun:stun.hitv.com:3478" },
+          { urls: "stun:stun.douyucdn.cn:18000" },
           { urls: "stun:stun.cloudflare.com:3478" },
-          { urls: "stun:stun.l.google.com:19302" },
         ],
         iceCandidatePoolSize: 2,
       };
@@ -944,9 +1059,45 @@
 
       function effectivePreset(key) {
         const base = PRESETS[key] || PRESETS["1080p60"];
-        const manualVal = bitrateSelect && bitrateSelect.value !== "auto" ? parseInt(bitrateSelect.value, 10) : 0;
-        const desired = manualVal > 0 ? manualVal : base.bitrate;
         const cap = currentNodeMaxBitrate || 10_000_000;
+        const manualVal = bitrateSelect && bitrateSelect.value !== "auto" ? parseInt(bitrateSelect.value, 10) : 0;
+        const is1080p60 = key === "1080p60" || !PRESETS[key];
+        let autoDesired = base.bitrate;
+        if (is1080p60) {
+          if (cap >= 50_000_000) autoDesired = 14_000_000;      // US 200M / UK 500M evening-safe default
+          else if (cap >= 18_000_000) autoDesired = 12_000_000; // KR 30M
+          else autoDesired = Math.min(8_000_000, cap);          // US 30M / low-cap
+        } else {
+          if (cap >= 50_000_000) autoDesired = 8_000_000;
+          else if (cap >= 18_000_000) autoDesired = 6_000_000;
+          else autoDesired = Math.min(5_000_000, cap);
+        }
+        let otherSharers = 0;
+        if (typeof tiles !== "undefined" && tiles && tiles.size > 0) {
+          const localId = typeof room !== "undefined" && room && room.localParticipant ? room.localParticipant.identity : null;
+          const helperId = typeof ownNativeHelperId !== "undefined" ? ownNativeHelperId : null;
+          for (const k of tiles.keys()) {
+            if (k !== localId && k !== helperId) otherSharers++;
+          }
+        }
+        if (otherSharers > 0) {
+          const splitFloor = is1080p60 ? 6_000_000 : 4_000_000;
+          autoDesired = Math.max(splitFloor, Math.round(autoDesired / Math.min(2, otherSharers + 1)));
+        }
+        let viewerCount = 0;
+        if (typeof room !== "undefined" && room && room.remoteParticipants) {
+          for (const p of room.remoteParticipants.values()) {
+            const owner = typeof getNativeOwner === "function" ? getNativeOwner(p) : null;
+            if (!owner) viewerCount++;
+          }
+        }
+        if (cap < 50_000_000 && viewerCount > 1) {
+          const egressBudget = cap >= 18_000_000 ? 24_000_000 : Math.max(8_000_000, Math.round(cap * 1.4));
+          const viewerFloor = is1080p60 ? 4_000_000 : 3_000_000;
+          const perViewerCap = Math.max(viewerFloor, Math.round(egressBudget / viewerCount));
+          autoDesired = Math.min(autoDesired, perViewerCap);
+        }
+        const desired = manualVal > 0 ? manualVal : autoDesired;
         const capped = Math.min(desired, cap);
         const scaled = Math.max(base.minBitrate || 2_000_000, Math.round(capped * autoBitrateFactor));
         return { ...base, bitrate: Math.min(capped, scaled) };
@@ -955,7 +1106,7 @@
       function resolveCodec() {
         const raw = (codecSelect && codecSelect.value) || "auto";
         const canH265 = !!(LK && LK.supportsH265 && LK.supportsH265());
-        if (raw === "auto") return canH265 ? "h265" : "h264";
+        if (raw === "auto") return "h264";
         if (raw === "h265" && !canH265) return "h264";
         return VALID_CODECS.has(raw) ? raw : "h264";
       }
@@ -1047,6 +1198,7 @@
       const presetSelect = $("preset-select");
       const codecSelect = $("codec-select");
       const bitrateSelect = $("bitrate-select");
+      const bufferSelect = $("buffer-select");
       const advWrap = $("adv-wrap");
       const btnAdv = $("btn-adv");
       const advPop = $("adv-pop");
@@ -1069,6 +1221,11 @@
       const pickerBtnCancel = $("picker-btn-cancel");
       const pickerBtnConfirm = $("picker-btn-confirm");
       const pickerChkAudio = $("picker-chk-audio");
+      const pickerUpdateBar = $("picker-update-bar");
+      const pickerUpdateDot = $("picker-update-dot");
+      const pickerUpdateText = $("picker-update-text");
+      const pickerBtnUpdate = $("picker-btn-update");
+      const pickerLinkDownload = $("picker-link-download");
 
       btnAdv.onclick = (e) => {
         e.stopPropagation();
@@ -1111,7 +1268,12 @@
       const roomBanner = $("room-banner");
       const roomBannerText = $("room-banner-text");
       const btnDismissBanner = $("btn-dismiss-banner");
+      const streamSwitcher = $("stream-switcher");
       const emptyState = $("empty-state");
+      const emptyTitle = $("empty-title");
+      const emptyDesc = $("empty-desc");
+      const defaultEmptyTitle = emptyTitle ? emptyTitle.textContent : "";
+      const defaultEmptyDescHtml = emptyDesc ? emptyDesc.innerHTML : "";
       const streamGrid = $("stream-grid");
       const memberBar = $("member-bar");
 
@@ -1146,6 +1308,9 @@
       if (savedBitrate && Array.from(bitrateSelect.options).some((o) => o.value === savedBitrate)) {
         bitrateSelect.value = savedBitrate;
       }
+      const savedBufferMode = localStorage.getItem("sfu_buffer_mode");
+      let currentBufferMode = (savedBufferMode === "smooth" || savedBufferMode === "cinema") ? savedBufferMode : "auto";
+      if (bufferSelect) bufferSelect.value = currentBufferMode;
       const qNode = (params.get("node") || "").toLowerCase();
       const initNode = NODE_META[qNode] ? qNode : (localStorage.getItem("sfu_node") || defaultNodeId);
       syncNodeSelection(initNode);
@@ -1330,15 +1495,33 @@
       // cross-ocean 170-230ms links can absorb a full 1xRTT NACK round-trip without freezing)
       function computeReceiverBufferBounds(rttMs, isP2P) {
         const rtt = Number(rttMs) || (isP2P ? 50 : 120);
+        if (currentBufferMode === "cinema") {
+          const base = Math.max(600, Math.min(850, Math.round(rtt * 2.4 + 150)));
+          const cap = Math.min(1150, Math.max(900, base + 250));
+          return { base, cap };
+        }
+        if (currentBufferMode === "smooth") {
+          const base = Math.max(380, Math.min(550, Math.round(rtt * 1.8 + 120)));
+          const cap = Math.min(820, Math.max(620, base + 220));
+          return { base, cap };
+        }
         if (isP2P) {
           return { base: Math.max(40, Math.min(80, Math.round(rtt * 0.35))), cap: 130 };
         }
-        if (rtt >= 150) {
-          const base = Math.max(105, Math.min(165, Math.round(rtt * 0.62)));
-          const cap = Math.min(340, Math.max(190, Math.round(rtt * 1.25 + 35)));
+        if (rtt >= 180) {
+          // Trans-continental high-RTT (e.g. UK 225-260ms): base >= 1xRTT so 1st NACK arrives before playout deadline
+          const base = Math.max(150, Math.min(265, Math.round(rtt * 1.0 + 15)));
+          const cap = Math.min(420, Math.max(280, Math.round(rtt * 1.4 + 45)));
           return { base, cap };
         }
-        return { base: Math.max(60, Math.min(95, Math.round(rtt * 0.45))), cap: 140 };
+        if (rtt >= 140) {
+          const base = Math.max(150, Math.min(210, Math.round(rtt * 1.05 + 15)));
+          const cap = Math.min(340, Math.max(220, Math.round(rtt * 1.3 + 40)));
+          return { base, cap };
+        }
+        const base = Math.max(95, Math.min(165, Math.round(rtt * 1.15 + 20)));
+        const cap = Math.min(260, Math.max(180, Math.round(rtt * 1.6 + 50)));
+        return { base, cap };
       }
 
       function applyReceiverSmoothing(receiver, rttMs, isP2P, boostMs = 0) {
@@ -1356,10 +1539,73 @@
             receiver.playoutDelayHint = sec;
           }
         } catch {}
+      }
+
+      function bufferModeShortLabel(mode) {
+        if (mode === "smooth") return "防卡: 平滑";
+        if (mode === "cinema") return "防卡: 影院";
+        return "防卡: 均衡";
+      }
+
+      function setBufferMode(mode) {
+        const valid = (mode === "smooth" || mode === "cinema") ? mode : "auto";
+        currentBufferMode = valid;
+        try { localStorage.setItem("sfu_buffer_mode", valid); } catch {}
+        if (bufferSelect) bufferSelect.value = valid;
+        for (const rec of tiles.values()) {
+          if (rec.isLocal) continue;
+          if (rec.smoothBtn) {
+            rec.smoothBtn.textContent = bufferModeShortLabel(valid);
+            rec.smoothBtn.classList.toggle("active", valid !== "auto");
+          }
+          if (rec.mode === "p2p" && rec.p2pPc) {
+            const p2pRtt = typeof lastGlobalRttMs === "number" ? lastGlobalRttMs : null;
+            for (const rcv of rec.p2pPc.getReceivers()) {
+              if (rcv && rcv.track && (rcv.track.kind === "video" || rcv.track.kind === "audio")) {
+                applyReceiverSmoothing(rcv, p2pRtt, true, rec.jitterBoostMs || 0);
+              }
+            }
+          } else {
+            if (rec.videoTrack && rec.videoTrack.receiver) {
+              applyReceiverSmoothing(rec.videoTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs || 0);
+            }
+            if (rec.audioTrack && rec.audioTrack.receiver) {
+              applyReceiverSmoothing(rec.audioTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs || 0);
+            }
+          }
+        }
       } // identity -> { capFps, encFps, encType, lim, ts }
       let p2pSessionId = null;
       let pinnedKey = null;
       let statsTimer = null;
+
+      // Multi-sharer view selection state
+      let viewMode = "single"; // "single" | "all" | "none"
+      let selectedStreamKey = null;
+      let userSelectedStream = false;
+      // trackSid -> boolean
+      const desiredPubSubs = new Map();
+      // sharerIdentity -> { sid, participant, name, lastNeedAt }
+      const p2pSharers = new Map();
+      // participantIdentity -> { volume, muted }
+      const tileAudioPrefs = new Map();
+
+      function reapplyTileAudioPref(key, rec) {
+        if (!rec || !rec.audioEl) return;
+        const savedAud = tileAudioPrefs.get(key);
+        const wantMuted = savedAud ? !!savedAud.muted : true;
+        const wantVol = savedAud && typeof savedAud.volume === "number" ? savedAud.volume : 0.85;
+        rec.audioEl.volume = wantVol;
+        rec.audioEl.muted = wantMuted;
+        if (rec.volInput) rec.volInput.value = String(wantVol);
+        if (rec.syncMuteUI) rec.syncMuteUI();
+      }
+
+      function reapplyAllTileAudioPrefs() {
+        for (const [k, rec] of tiles.entries()) {
+          reapplyTileAudioPref(k, rec);
+        }
+      }
 
       // participantIdentity -> tile record
       const tiles = new Map();
@@ -1406,14 +1652,349 @@
         }
       }
 
+      function hasSharePublication(participant) {
+        if (!participant || !participant.trackPublications) return false;
+        for (const pub of participant.trackPublications.values()) {
+          if (!pub) continue;
+          if (
+            pub.source === LK.Track.Source.ScreenShare ||
+            pub.source === LK.Track.Source.ScreenShareAudio ||
+            pub.kind === LK.Track.Kind.Video ||
+            pub.kind === LK.Track.Kind.Audio
+          ) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function setPubDesiredSub(pub, wantSub) {
+        if (!pub || typeof pub.setSubscribed !== "function") return;
+        const desired = !!wantSub;
+        const sid = pub.trackSid;
+        if (sid && desiredPubSubs.get(sid) === desired) return;
+        if (sid) desiredPubSubs.set(sid, desired);
+        try {
+          pub.setSubscribed(desired);
+        } catch {}
+      }
+
+      function getAvailableStreams() {
+        if (!room) return [];
+        const streams = [];
+        const seen = new Set();
+
+        for (const p of room.remoteParticipants.values()) {
+          if (isOwnNativeHelper(p)) continue;
+          if (!hasSharePublication(p)) continue;
+          const ownerId = getNativeOwner(p);
+          streams.push({
+            key: p.identity,
+            participant: p,
+            name: p.name || p.identity,
+            mode: "sfu",
+            isOwn: false,
+            isNative: !!ownerId,
+            ownerId,
+          });
+          seen.add(p.identity);
+        }
+
+        for (const [sharerId, info] of p2pSharers.entries()) {
+          if (seen.has(sharerId)) continue;
+          const p = room.remoteParticipants.get(sharerId);
+          if (!p) continue;
+          streams.push({
+            key: sharerId,
+            participant: p,
+            name: info.name || p.name || sharerId,
+            mode: "p2p",
+            isOwn: false,
+            isNative: false,
+            ownerId: null,
+          });
+          seen.add(sharerId);
+        }
+
+        if (ownNativeHelperId && room.remoteParticipants.has(ownNativeHelperId)) {
+          const helper = room.remoteParticipants.get(ownNativeHelperId);
+          if (helper && (hasSharePublication(helper) || tiles.has(ownNativeHelperId))) {
+            streams.push({
+              key: ownNativeHelperId,
+              participant: helper,
+              name: (room.localParticipant.name || "你") + " (本机极速)",
+              mode: "sfu",
+              isOwn: true,
+              isNative: true,
+              ownerId: room.localParticipant.identity,
+            });
+          }
+        } else if (isSharing && room.localParticipant && (localShareMode === "p2p" || localShareMode === "sfu")) {
+          streams.push({
+            key: room.localParticipant.identity,
+            participant: room.localParticipant,
+            name: (room.localParticipant.name || "你") + " (本机共享)",
+            mode: localShareMode,
+            isOwn: true,
+            isNative: false,
+            ownerId: room.localParticipant.identity,
+          });
+        }
+
+        return streams;
+      }
+
+      function isStreamWanted(key) {
+        if (!key) return false;
+        if (viewMode === "all") return true;
+        if (viewMode === "single") return selectedStreamKey === key;
+        return false;
+      }
+
+      function isTileVisible(key) {
+        return isStreamWanted(key);
+      }
+
+      function removeRemoteTileNow(key) {
+        const rec = tiles.get(key);
+        if (!rec || rec.isLocal) return;
+        clearVideoFromTile(rec);
+        clearAudioFromTile(rec);
+        rec.el.remove();
+        tiles.delete(key);
+        if (pinnedKey === key) pinnedKey = null;
+      }
+
+      function selectStreamToWatch(key) {
+        if (!key) return;
+        viewMode = "single";
+        selectedStreamKey = key;
+        userSelectedStream = true;
+        pinnedKey = null;
+        reconcileStreamSelection();
+      }
+
+      function setViewMode(mode) {
+        if (mode === "all") {
+          viewMode = "all";
+          userSelectedStream = false;
+        } else if (mode === "none") {
+          viewMode = "none";
+          userSelectedStream = true;
+          pinnedKey = null;
+        } else {
+          viewMode = "single";
+          pinnedKey = null;
+        }
+        reconcileStreamSelection();
+      }
+
+      function renderStreamSwitcher(streams) {
+        if (!streamSwitcher) return;
+        const show = streams.length >= 2 || (viewMode === "none" && streams.length > 0);
+        if (!show) {
+          streamSwitcher.classList.add("hidden");
+          streamSwitcher.innerHTML = "";
+          return;
+        }
+
+        streamSwitcher.classList.remove("hidden");
+        streamSwitcher.innerHTML = "";
+
+        const left = document.createElement("div");
+        left.className = "switcher-left";
+
+        const label = document.createElement("span");
+        label.className = "switcher-label";
+        label.textContent = `正在共享 (${streams.length})：`;
+        left.appendChild(label);
+
+        const tabs = document.createElement("div");
+        tabs.className = "switcher-tabs";
+
+        for (const s of streams) {
+          const watched = isStreamWanted(s.key);
+          const isSingleSelected = viewMode === "single" && selectedStreamKey === s.key;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "stream-tab" + (isSingleSelected ? " active" : "");
+          btn.title = s.isOwn
+            ? "查看本机共享状态（切换后将暂停订阅远端画面）"
+            : "点击仅观看此共享画面（自动取消订阅其他画面以省带宽）";
+          btn.onclick = () => selectStreamToWatch(s.key);
+
+          const dot = document.createElement("span");
+          dot.className = "dot" + (watched ? " ok" : "");
+
+          const nameEl = document.createElement("span");
+          nameEl.className = "stream-name";
+          nameEl.textContent = s.name;
+
+          const tag = document.createElement("span");
+          tag.className = "stream-tag";
+          tag.textContent = s.isNative ? "⚡" : (s.mode === "p2p" ? "P2P" : "SFU");
+
+          btn.appendChild(dot);
+          btn.appendChild(nameEl);
+          btn.appendChild(tag);
+          tabs.appendChild(btn);
+        }
+
+        left.appendChild(tabs);
+
+        const right = document.createElement("div");
+        right.className = "switcher-right";
+
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "stream-mode-btn" + (viewMode === "all" ? " active" : "");
+        allBtn.textContent = "全部同屏";
+        allBtn.title = "同时订阅并平铺显示全部共享画面（会增加带宽占用）";
+        allBtn.onclick = () => setViewMode(viewMode === "all" ? "single" : "all");
+        right.appendChild(allBtn);
+
+        if (streams.some((s) => !s.isOwn)) {
+          const noneBtn = document.createElement("button");
+          noneBtn.type = "button";
+          noneBtn.className = "stream-mode-btn" + (viewMode === "none" ? " active" : "");
+          noneBtn.textContent = "暂停观看";
+          noneBtn.title = "取消订阅所有远端画面，节省下载与服务器带宽";
+          noneBtn.onclick = () => setViewMode(viewMode === "none" ? "single" : "none");
+          right.appendChild(noneBtn);
+        }
+
+        streamSwitcher.appendChild(left);
+        streamSwitcher.appendChild(right);
+      }
+
+      function reconcileStreamSelection() {
+        if (!room) {
+          if (streamSwitcher) {
+            streamSwitcher.classList.add("hidden");
+            streamSwitcher.innerHTML = "";
+          }
+          return;
+        }
+
+        const streams = getAvailableStreams();
+        const streamMap = new Map(streams.map((s) => [s.key, s]));
+        const remoteStreams = streams.filter((s) => !s.isOwn);
+
+        if (streams.length === 0) {
+          selectedStreamKey = null;
+          userSelectedStream = false;
+          if (viewMode === "none") viewMode = "single";
+        } else if (viewMode === "single") {
+          if (selectedStreamKey && !streamMap.has(selectedStreamKey)) {
+            selectedStreamKey = null;
+            userSelectedStream = false;
+          }
+          if (!selectedStreamKey) {
+            const pick = remoteStreams[0] || streams[0];
+            selectedStreamKey = pick.key;
+            userSelectedStream = false;
+          } else if (!userSelectedStream) {
+            const cur = streamMap.get(selectedStreamKey);
+            if (cur && cur.isOwn && remoteStreams.length > 0) {
+              selectedStreamKey = remoteStreams[0].key;
+            }
+          }
+        } else if (viewMode === "none" && remoteStreams.length === 0) {
+          viewMode = "single";
+          selectedStreamKey = streams[0].key;
+          userSelectedStream = false;
+        }
+
+        for (const p of room.remoteParticipants.values()) {
+          if (isOwnNativeHelper(p)) {
+            syncOwnNativeSubscription(p);
+            continue;
+          }
+          const stEntry = streamMap.get(p.identity);
+          const hasPub = hasSharePublication(p);
+          const want = hasPub && isStreamWanted(p.identity);
+          for (const pub of p.trackPublications.values()) {
+            setPubDesiredSub(pub, want);
+          }
+          if (want) {
+            const rec = ensureTile(p, false, "sfu");
+            if (rec && !rec.videoTrack) {
+              rec.statsEl.textContent = "正在订阅画面...";
+              rec.statsEl.classList.remove("warn");
+            }
+          } else if ((!stEntry || stEntry.mode !== "p2p") && !p2pInbound.has(p.identity)) {
+            removeRemoteTileNow(p.identity);
+          }
+        }
+
+        const nowMs = Date.now();
+        for (const [sharerId, info] of Array.from(p2pSharers.entries())) {
+          const stEntry = streamMap.get(sharerId);
+          if (!stEntry) {
+            p2pSharers.delete(sharerId);
+            closeInboundP2P(sharerId, true);
+            continue;
+          }
+          if (stEntry.mode === "sfu") continue;
+
+          const want = isStreamWanted(sharerId);
+          if (want) {
+            if (!p2pInbound.has(sharerId)) {
+              const rec = ensureTile(info.participant, false, "p2p");
+              if (rec && !rec.videoTrack) {
+                rec.statsEl.textContent = "P2P 建连中...";
+                rec.statsEl.classList.remove("warn");
+              }
+              if (!info.lastNeedAt || nowMs - info.lastNeedAt >= 1500) {
+                info.lastNeedAt = nowMs;
+                sendSig({ t: "p2p-need" }, [sharerId]);
+              }
+            }
+          } else {
+            if (p2pInbound.has(sharerId)) {
+              closeInboundP2P(sharerId, true);
+              sendSig({ t: "p2p-unwant", sid: info.sid }, [sharerId]);
+            } else {
+              removeRemoteTileNow(sharerId);
+            }
+          }
+        }
+
+        renderStreamSwitcher(streams);
+        updateLayout();
+        renderMembers();
+      }
+
       function updateLayout() {
-        const count = tiles.size;
-        emptyState.classList.toggle("hidden", count > 0);
-        streamGrid.classList.toggle("hidden", count === 0);
-        streamGrid.classList.toggle("single", count === 1);
+        const streams = room ? getAvailableStreams() : [];
+        let visibleCount = 0;
         for (const [key, t] of tiles.entries()) {
-          t.el.classList.toggle("pinned", pinnedKey === key);
-          if (t.pinBtn) t.pinBtn.textContent = pinnedKey === key ? "取消置顶" : "置顶放大";
+          const visible = isTileVisible(key);
+          t.el.classList.toggle("hidden", !visible);
+          if (visible) visibleCount++;
+        }
+
+        emptyState.classList.toggle("hidden", visibleCount > 0);
+        if (visibleCount === 0 && emptyTitle && emptyDesc) {
+          if (viewMode === "none" && streams.length > 0) {
+            emptyTitle.textContent = `已暂停观看共享画面（当前有 ${streams.length} 路共享中）`;
+            emptyDesc.textContent = "已取消订阅远端流以节省带宽。点击上方任意共享者即可立即恢复观看，或点击「全部同屏」同时查看。";
+          } else {
+            emptyTitle.textContent = defaultEmptyTitle;
+            emptyDesc.innerHTML = defaultEmptyDescHtml;
+          }
+        }
+
+        streamGrid.classList.toggle("hidden", visibleCount === 0);
+        streamGrid.classList.toggle("single", visibleCount === 1);
+        for (const [key, t] of tiles.entries()) {
+          const showPin = visibleCount > 1;
+          const isPinned = showPin && pinnedKey === key;
+          t.el.classList.toggle("pinned", isPinned);
+          if (t.pinBtn) {
+            t.pinBtn.classList.toggle("hidden", !showPin);
+            t.pinBtn.textContent = isPinned ? "取消置顶" : "置顶放大";
+          }
         }
       }
 
@@ -1437,13 +2018,12 @@
       function syncOwnNativeSubscription(participant) {
         if (!participant || !isOwnNativeHelper(participant)) return;
         ownNativeHelperId = participant.identity;
+        const allowPreview = !!nativeSelfPreviewEnabled && isTileVisible(participant.identity);
         try {
           for (const pub of participant.trackPublications.values()) {
             const isAud = pub.kind === LK.Track.Kind.Audio || pub.source === LK.Track.Source.ScreenShareAudio;
-            const wantSub = isAud ? false : !!nativeSelfPreviewEnabled;
-            if (typeof pub.setSubscribed === "function") {
-              pub.setSubscribed(wantSub);
-            }
+            const wantSub = isAud ? false : allowPreview;
+            setPubDesiredSub(pub, wantSub);
           }
         } catch {}
         const rec = ensureTile(participant, true, "sfu");
@@ -1472,7 +2052,7 @@
               syncOwnNativeSubscription(participant);
             };
           }
-          if (!nativeSelfPreviewEnabled) {
+          if (!allowPreview) {
             clearVideoFromTile(rec);
           }
         }
@@ -1489,6 +2069,13 @@
             helperByOwner.set(owner, p);
           }
         }
+        const streams = getAvailableStreams();
+        const streamByOwnerOrId = new Map();
+        for (const s of streams) {
+          streamByOwnerOrId.set(s.key, s);
+          if (s.ownerId) streamByOwnerOrId.set(s.ownerId, s);
+        }
+
         const visible = all.filter((p) => {
           const owner = getNativeOwner(p);
           return !(owner && presentIds.has(owner));
@@ -1499,19 +2086,32 @@
           item.className = "member";
           const isMe = p.identity === room.localParticipant.identity;
           const helper = helperByOwner.get(p.identity);
+          const st = streamByOwnerOrId.get(p.identity) || (helper ? streamByOwnerOrId.get(helper.identity) : null);
           const tile = tiles.get(p.identity) || (helper ? tiles.get(helper.identity) : null);
           const hasHelperShare = !!(helper && (tile || helper.trackPublications.size > 0));
           item.textContent = (p.name || p.identity) + (isMe ? " (你)" : "");
-          if (hasHelperShare || (isMe && nativeActive)) {
+          if (hasHelperShare || (isMe && nativeActive) || (st && st.isNative)) {
             const tag = document.createElement("span");
             tag.className = "live sfu";
             tag.textContent = "⚡ 极速共享";
+            item.appendChild(tag);
+          } else if (st) {
+            const tag = document.createElement("span");
+            tag.className = "live" + (st.mode === "sfu" ? " sfu" : "");
+            tag.textContent = st.mode === "p2p" ? "P2P 共享" : "SFU 共享";
             item.appendChild(tag);
           } else if (tile) {
             const tag = document.createElement("span");
             tag.className = "live" + (tile.mode === "sfu" ? " sfu" : "");
             tag.textContent = tile.mode === "p2p" ? "P2P 共享" : "SFU 共享";
             item.appendChild(tag);
+          }
+          if (st) {
+            const watching = isStreamWanted(st.key);
+            item.classList.add("clickable");
+            if (watching) item.classList.add("watching");
+            item.title = watching ? "正在观看此共享" : "点击切换到此共享画面";
+            item.onclick = () => selectStreamToWatch(st.key);
           }
           memberBar.appendChild(item);
         }
@@ -1557,6 +2157,15 @@
         const modeBadgeEl = document.createElement("span");
         metaGroup.appendChild(metaEl);
         metaGroup.appendChild(modeBadgeEl);
+        let mutePill = null;
+        if (!isLocal) {
+          mutePill = document.createElement("button");
+          mutePill.type = "button";
+          mutePill.className = "badge mute-pill hidden";
+          mutePill.textContent = "🔇 已静音 · 点此开声";
+          mutePill.title = "默认静音以防回声，点击开启此共享画面声音";
+          metaGroup.appendChild(mutePill);
+        }
 
         const statsEl = document.createElement("span");
         statsEl.className = "badge stats";
@@ -1573,37 +2182,82 @@
         let audioEl = null;
         let muteBtn = null;
         let volInput = null;
+        let smoothBtn = null;
+        let syncMuteUI = null;
         if (!isLocal) {
           audioEl = document.createElement("audio");
           audioEl.autoplay = true;
           el.appendChild(audioEl);
 
+          const savedAud = tileAudioPrefs.get(key);
+          const initVol = savedAud && typeof savedAud.volume === "number" ? savedAud.volume : 0.85;
+          const initMuted = savedAud ? !!savedAud.muted : true;
           muteBtn = document.createElement("button");
           muteBtn.type = "button";
           muteBtn.className = "tile-btn hidden";
-          muteBtn.textContent = "🔊 声音";
+          muteBtn.textContent = initMuted ? "🔇 已静音" : "🔊 声音";
           volInput = document.createElement("input");
           volInput.type = "range";
           volInput.min = "0";
           volInput.max = "1";
           volInput.step = "0.05";
-          volInput.value = "0.85";
+          volInput.value = String(initVol);
           volInput.className = "vol hidden";
-          audioEl.volume = 0.85;
+          audioEl.volume = initVol;
+          audioEl.muted = initMuted;
 
-          muteBtn.onclick = () => {
-            audioEl.muted = !audioEl.muted;
+          syncMuteUI = () => {
+            const cur = tiles.get(key);
+            const hasAudio = !!(cur && cur.audioTrack);
             muteBtn.textContent = audioEl.muted ? "🔇 已静音" : "🔊 声音";
+            if (mutePill) {
+              mutePill.classList.toggle("hidden", !hasAudio || !audioEl.muted);
+            }
           };
+
+          const setTileMuted = (nextMuted) => {
+            audioEl.muted = !!nextMuted;
+            tileAudioPrefs.set(key, { volume: audioEl.volume, muted: audioEl.muted });
+            syncMuteUI();
+            if (!audioEl.muted) {
+              if (room && typeof room.startAudio === "function") {
+                try {
+                  Promise.resolve(room.startAudio())
+                    .catch(() => {})
+                    .finally(() => reapplyAllTileAudioPrefs());
+                  reapplyAllTileAudioPrefs();
+                } catch {}
+              }
+              audioEl.play().then(() => {
+                audioBanner.classList.add("hidden");
+              }).catch(() => {
+                audioBanner.classList.remove("hidden");
+              });
+            }
+          };
+
+          muteBtn.onclick = () => setTileMuted(!audioEl.muted);
+          if (mutePill) mutePill.onclick = () => setTileMuted(false);
           volInput.oninput = () => {
             audioEl.volume = parseFloat(volInput.value);
             if (audioEl.volume > 0 && audioEl.muted) {
-              audioEl.muted = false;
-              muteBtn.textContent = "🔊 声音";
+              setTileMuted(false);
+            } else {
+              tileAudioPrefs.set(key, { volume: audioEl.volume, muted: audioEl.muted });
             }
           };
           leftCtrl.appendChild(muteBtn);
           leftCtrl.appendChild(volInput);
+          smoothBtn = document.createElement("button");
+          smoothBtn.type = "button";
+          smoothBtn.className = "tile-btn" + (currentBufferMode !== "auto" ? " active" : "");
+          smoothBtn.textContent = bufferModeShortLabel(currentBufferMode);
+          smoothBtn.title = "切换观看缓冲档位：均衡低延迟 / 防卡平滑(+400ms) / 极致防冻(+650ms)";
+          smoothBtn.onclick = () => {
+            const next = currentBufferMode === "auto" ? "smooth" : (currentBufferMode === "smooth" ? "cinema" : "auto");
+            setBufferMode(next);
+          };
+          leftCtrl.appendChild(smoothBtn);
         } else {
           const previewBtn = document.createElement("button");
           previewBtn.type = "button";
@@ -1696,7 +2350,7 @@
         }
 
         const rec = {
-          el, videoEl, audioEl, muteBtn, volInput, pinBtn, metaEl, modeBadgeEl, statsEl,
+          el, videoEl, audioEl, muteBtn, mutePill, syncMuteUI, volInput, smoothBtn, pinBtn, metaEl, modeBadgeEl, statsEl,
           localPlaceholder, localStatEl, previewBtn: el._previewBtn || null,
           mode, videoKind: null, videoTrack: null, audioKind: null, audioTrack: null,
           p2pPc: null, isLocal,
@@ -1715,8 +2369,11 @@
       function removeTileIfEmpty(key) {
         const rec = tiles.get(key);
         if (!rec) return;
+        const p = room ? room.remoteParticipants.get(key) : null;
         const hasPendingP2p = !rec.isLocal && p2pInbound.has(key);
-        if (!rec.videoTrack && !rec.audioTrack && !hasPendingP2p) {
+        const hasWantedRemote = !!(p && !isOwnNativeHelper(p) && isStreamWanted(key) && (hasSharePublication(p) || p2pSharers.has(key)));
+        const keepOwnNative = !!(rec.isOwnNative && p && hasSharePublication(p));
+        if (!rec.videoTrack && !rec.audioTrack && !hasPendingP2p && !hasWantedRemote && !keepOwnNative) {
           rec.el.remove();
           tiles.delete(key);
           if (pinnedKey === key) pinnedKey = null;
@@ -1746,6 +2403,7 @@
           }
           rec.muteBtn.classList.add("hidden");
           rec.volInput.classList.add("hidden");
+          if (rec.mutePill) rec.mutePill.classList.add("hidden");
         }
         rec.audioTrack = null;
         rec.audioKind = null;
@@ -1835,8 +2493,9 @@
           }
           rec.muteBtn.classList.remove("hidden");
           rec.volInput.classList.remove("hidden");
+          reapplyTileAudioPref(participant.identity, rec);
           rec.audioEl.play().catch(() => {
-            audioBanner.classList.remove("hidden");
+            if (!rec.audioEl.muted) audioBanner.classList.remove("hidden");
           });
         }
       }
@@ -2130,6 +2789,21 @@
         if (!room || !sharerParticipant || !msg.sid || !msg.sdp) return;
         const sharerId = sharerParticipant.identity;
 
+        const existingInfo = p2pSharers.get(sharerId);
+        p2pSharers.set(sharerId, {
+          sid: msg.sid,
+          participant: sharerParticipant,
+          name: sharerParticipant.name || sharerId,
+          lastNeedAt: existingInfo ? existingInfo.lastNeedAt : Date.now(),
+        });
+        if (!isStreamWanted(sharerId)) {
+          reconcileStreamSelection();
+        }
+        if (!isStreamWanted(sharerId)) {
+          sendSig({ t: "p2p-unwant", sid: msg.sid }, [sharerId]);
+          return;
+        }
+
         const existing = p2pInbound.get(sharerId);
         if (existing && existing.sid === msg.sid &&
             existing.pc.connectionState !== "failed" && existing.pc.connectionState !== "closed") {
@@ -2294,9 +2968,27 @@
         }
         if (!msg || !msg.t) return;
 
-        if (msg.t === "p2p-need") {
+        if (msg.t === "p2p-probe") {
+          if (isSharing && localShareMode === "p2p" && localMediaStream && p2pSessionId) {
+            sendSig({ t: "p2p-announce", sid: p2pSessionId }, [participant.identity]);
+          }
+        } else if (msg.t === "p2p-announce") {
+          const prevInfo = p2pSharers.get(participant.identity);
+          p2pSharers.set(participant.identity, {
+            sid: msg.sid || "",
+            participant,
+            name: participant.name || participant.identity,
+            lastNeedAt: prevInfo && prevInfo.sid === msg.sid ? prevInfo.lastNeedAt : 0,
+          });
+          reconcileStreamSelection();
+        } else if (msg.t === "p2p-need") {
           if (isSharing && localShareMode === "p2p" && localMediaStream) {
             createOutboundP2P(participant.identity);
+          }
+        } else if (msg.t === "p2p-unwant") {
+          if (isSharing && localShareMode === "p2p") {
+            closeOutboundP2P(participant.identity);
+            refreshP2pFallbackBanner();
           }
         } else if (msg.t === "p2p-offer") {
           handleIncomingOffer(participant, msg);
@@ -2305,10 +2997,15 @@
         } else if (msg.t === "p2p-ice") {
           handleIncomingIce(participant, msg);
         } else if (msg.t === "p2p-stop") {
+          const prevInfo = p2pSharers.get(participant.identity);
+          if (!prevInfo || !msg.sid || !prevInfo.sid || prevInfo.sid === msg.sid) {
+            p2pSharers.delete(participant.identity);
+          }
           const entry = p2pInbound.get(participant.identity);
           if (!entry || !msg.sid || entry.sid === msg.sid) {
             closeInboundP2P(participant.identity, true);
           }
+          reconcileStreamSelection();
         } else if (msg.t === "p2p-fail") {
           const entry = p2pOutbound.get(participant.identity);
           if (entry && (!msg.sid || entry.sid === msg.sid)) {
@@ -2370,15 +3067,21 @@
         if (globalRtt !== null) lastGlobalRttMs = globalRtt;
         if (globalProto || globalRtt !== null) {
           const modeTag = currentTransport === "tcp" ? " (强制TCP)" : "";
+          const isTcpFallback = globalProto === "TCP" && currentTransport !== "tcp";
           const detourWarn = (globalRtt !== null && (
             ((currentNode === "us" || currentNode === "us30") && globalRtt >= 245) ||
             (currentNode === "uk" && globalRtt >= 285) ||
             (currentNode === "kr" && globalRtt >= 145)
           ));
-          netPill.textContent = `${currentNodeShort}节点: ${globalProto || "WebRTC"}${globalRtt !== null ? " · " + globalRtt + " ms" : ""}${modeTag}${detourWarn ? " ⚠疑似绕路" : ""}`;
-          netPill.title = detourWarn
-            ? `当前 RTT (${globalRtt}ms) 明显高于直连基线，可能被本机代理/TUN 绕路或二次封装，建议将中转节点 IP 加入直连与 TUN 排除列表`
-            : "";
+          netPill.textContent = `${currentNodeShort}节点: ${globalProto || "WebRTC"}${globalRtt !== null ? " · " + globalRtt + " ms" : ""}${modeTag}${isTcpFallback ? " ⚠已降级TCP" : ""}${detourWarn ? " ⚠疑似绕路" : ""}`;
+          netPill.classList.toggle("warn", isTcpFallback || detourWarn);
+          if (isTcpFallback) {
+            netPill.title = "当前 UDP 打洞失败已自动降级为 TCP，高带宽共享易卡顿；建议重连或切换首尔节点";
+          } else if (detourWarn) {
+            netPill.title = `当前 RTT (${globalRtt}ms) 明显高于直连基线，可能被本机代理/TUN 绕路或二次封装，建议将中转节点 IP 加入直连与 TUN 排除列表`;
+          } else {
+            netPill.title = "";
+          }
         }
 
         for (const [key, rec] of tiles.entries()) {
@@ -2446,7 +3149,9 @@
           if (!rec.isLocal && rec.mode === "p2p") {
             const entry = p2pInbound.get(key);
             if (!entry) continue;
-            let fps = 0, mbps = null, lossText = "", rttText = "", pathText = "";
+            let fps = 0, mbps = null, lossText = "", rttText = "", pathText = "", stutterText = "", hoverTitle = "";
+            let p2pRttMs = null, intervalLossPct = 0, freezeDelta = 0, nackDelta = 0, jitterMs = 0, jbMs = 0;
+            let recvStutterWarn = false;
             try {
               const st = await entry.pc.getStats();
               const cands = new Map();
@@ -2456,6 +3161,24 @@
                 if (r.type === "candidate-pair" && (r.nominated || r.state === "succeeded")) activePair = r;
                 if (r.type === "inbound-rtp" && r.kind === "video") {
                   fps = Math.round(r.framesPerSecond || 0);
+                  if (typeof r.jitter === "number") jitterMs = Math.round(r.jitter * 1000);
+                  if (typeof r.freezeCount === "number") {
+                    if (rec.prevTs) freezeDelta = Math.max(0, r.freezeCount - (rec.prevFreezes || 0));
+                    rec.prevFreezes = r.freezeCount;
+                  }
+                  if (typeof r.nackCount === "number") {
+                    if (rec.prevTs) nackDelta = Math.max(0, r.nackCount - (rec.prevNacks || 0));
+                    rec.prevNacks = r.nackCount;
+                  }
+                  if (typeof r.jitterBufferDelay === "number" && typeof r.jitterBufferEmittedCount === "number") {
+                    if (rec.prevTs) {
+                      const dDelay = r.jitterBufferDelay - (rec.prevJbDelay || 0);
+                      const dEmit = r.jitterBufferEmittedCount - (rec.prevJbEmitted || 0);
+                      if (dEmit > 0 && dDelay >= 0) jbMs = Math.round((dDelay / dEmit) * 1000);
+                    }
+                    rec.prevJbDelay = r.jitterBufferDelay;
+                    rec.prevJbEmitted = r.jitterBufferEmittedCount;
+                  }
                   if (rec.prevTs && r.timestamp > rec.prevTs) {
                     const dt = (r.timestamp - rec.prevTs) / 1000;
                     const db = (r.bytesReceived || 0) - rec.prevBytes;
@@ -2463,7 +3186,10 @@
                     const dLost = (r.packetsLost || 0) - rec.prevLost;
                     const dPkts = (r.packetsReceived || 0) - rec.prevPkts;
                     const denom = dLost + dPkts;
-                    if (denom > 0) lossText = ` · 丢包 ${Math.max(0, dLost / denom * 100).toFixed(1)}%`;
+                    if (denom > 0) {
+                      intervalLossPct = Math.max(0, dLost / denom * 100);
+                      lossText = ` · 丢包 ${intervalLossPct.toFixed(1)}%`;
+                    }
                   }
                   rec.prevBytes = r.bytesReceived || 0;
                   rec.prevTs = r.timestamp;
@@ -2477,9 +3203,38 @@
                 const ctype = (rc && rc.candidateType) || (lc && lc.candidateType) || "";
                 pathText = candidateLabel(ctype);
                 if (typeof activePair.currentRoundTripTime === "number") {
-                  rttText = `${Math.round(activePair.currentRoundTripTime * 1000)} ms`;
+                  p2pRttMs = Math.round(activePair.currentRoundTripTime * 1000);
+                  rttText = `${p2pRttMs} ms`;
                 }
               }
+              const rb = computeReceiverBufferBounds(p2pRttMs || lastGlobalRttMs, true);
+              const maxBoost = Math.max(30, rb.cap - rb.base);
+              if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
+                const step = (freezeDelta > 0 || intervalLossPct >= 2.0) ? 15 : 10;
+                rec.jitterBoostMs = Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
+                rec.cleanRecvPolls = 0;
+              } else if (nackDelta < 3 && jitterMs < 20) {
+                rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
+                if (rec.cleanRecvPolls >= 8 && rec.jitterBoostMs > 0) {
+                  rec.jitterBoostMs = Math.max(0, rec.jitterBoostMs - 10);
+                  rec.cleanRecvPolls = 0;
+                }
+              }
+              for (const rcv of entry.pc.getReceivers()) {
+                if (rcv && rcv.track && (rcv.track.kind === "video" || rcv.track.kind === "audio")) {
+                  applyReceiverSmoothing(rcv, p2pRttMs || lastGlobalRttMs, true, rec.jitterBoostMs);
+                }
+              }
+              if (freezeDelta > 0) {
+                stutterText = ` · 冻结 ${freezeDelta}次`;
+                recvStutterWarn = true;
+              } else if (nackDelta >= 5) {
+                stutterText = ` · 重传 ${nackDelta}`;
+                recvStutterWarn = nackDelta >= 12;
+              } else if (jitterMs >= 30) {
+                stutterText = ` · 抖动 ${jitterMs}ms`;
+              }
+              hoverTitle = `缓冲 ${jbMs || "-"}ms · 抖动 ${jitterMs}ms · 重传 ${nackDelta}/2s · 冻结 ${freezeDelta}/2s · RTT ${p2pRttMs || "-"}ms`;
             } catch {}
 
             if (entry.statusText && entry.pc.connectionState !== "connected") {
@@ -2492,8 +3247,9 @@
               if (mbps !== null) parts.push(`${mbps} Mbps`);
               if (rttText) parts.push(rttText);
               if (pathText) parts.push(pathText);
-              rec.statsEl.textContent = (parts.join(" · ") || "P2P 传输中") + lossText;
-              rec.statsEl.classList.remove("warn");
+              rec.statsEl.textContent = (parts.join(" · ") || "P2P 传输中") + lossText + stutterText;
+              if (hoverTitle) rec.statsEl.title = hoverTitle;
+              rec.statsEl.classList.toggle("warn", recvStutterWarn);
             }
             continue;
           }
@@ -2614,14 +3370,18 @@
               // Gentle receiver smoothing synced across video & audio (RTT-coupled ceiling so high-RTT
               // NACK retransmissions arrive before playout deadline; slow decay prevents slow-mo sawtooth)
               const rb = computeReceiverBufferBounds(lastGlobalRttMs, false);
-              const maxBoost = Math.max(30, rb.cap - rb.base);
+              const maxBoost = Math.max(40, rb.cap - rb.base);
+              const isHighRtt = (lastGlobalRttMs || 0) >= 150;
               if (intervalLossPct > 0.5 || freezeDelta > 0 || nackDelta >= 6 || jitterMs >= 25) {
-                const step = (freezeDelta > 0 || intervalLossPct >= 2.0) ? 15 : 10;
+                const step = (freezeDelta > 0 || intervalLossPct >= 2.0)
+                  ? (isHighRtt ? 35 : 20)
+                  : (isHighRtt ? 20 : 10);
                 rec.jitterBoostMs = Math.min(maxBoost, (rec.jitterBoostMs || 0) + step);
                 rec.cleanRecvPolls = 0;
               } else if (nackDelta < 3 && jitterMs < 20) {
                 rec.cleanRecvPolls = (rec.cleanRecvPolls || 0) + 1;
-                if (rec.cleanRecvPolls >= 8 && rec.jitterBoostMs > 0) {
+                const decayPolls = isHighRtt ? 20 : 10;
+                if (rec.cleanRecvPolls >= decayPolls && rec.jitterBoostMs > 0) {
                   rec.jitterBoostMs = Math.max(0, rec.jitterBoostMs - 10);
                   rec.cleanRecvPolls = 0;
                 }
@@ -2632,11 +3392,12 @@
               if (rec.audioTrack && rec.audioTrack.receiver) {
                 applyReceiverSmoothing(rec.audioTrack.receiver, lastGlobalRttMs, false, rec.jitterBoostMs);
               }
-              // Downstream congestion feedback -> publisher (closes SFU->viewer blind spot)
+              // Downstream congestion feedback -> publisher (only on real loss/freeze, not benign ECMP NACKs)
               const nowMs = Date.now();
+              const netFreeze = freezeDelta > 0 && (intervalLossPct >= 0.5 || nackDelta >= 8 || jitterMs >= 25);
               if (
                 room && room.state === LK.ConnectionState.Connected &&
-                (intervalLossPct >= 2.0 || freezeDelta > 0 || nackDelta >= 15) &&
+                (intervalLossPct >= 2.5 || netFreeze || (nackDelta >= 40 && intervalLossPct >= 0.5)) &&
                 nowMs - (rec.lastCongSentAt || 0) >= 1500
               ) {
                 rec.lastCongSentAt = nowMs;
@@ -2701,10 +3462,8 @@
         p2pSessionId = randId();
         targetStartBitrateKbps = computeStartBitrateKbps(effectivePreset(presetSelect.value));
         attachVideo(room.localParticipant, vTrack, true, "p2p", null);
-        renderMembers();
-        for (const remoteP of room.remoteParticipants.values()) {
-          createOutboundP2P(remoteP.identity);
-        }
+        await sendSig({ t: "p2p-announce", sid: p2pSessionId });
+        reconcileStreamSelection();
       }
 
       async function stopP2PShare(keepStream) {
@@ -2728,6 +3487,7 @@
           localMediaStream = null;
         }
         if (localShareMode === "p2p") localShareMode = null;
+        reconcileStreamSelection();
       }
 
       async function startSfuFromStream() {
@@ -2779,7 +3539,7 @@
           });
           if (aPub) localSfuPubs.push(aPub);
         }
-        renderMembers();
+        reconcileStreamSelection();
       }
 
       async function stopSfuShare(keepStream) {
@@ -2810,6 +3570,7 @@
           localMediaStream = null;
         }
         if (localShareMode === "sfu") localShareMode = null;
+        reconcileStreamSelection();
       }
 
       async function setShareState(enable) {
@@ -3009,6 +3770,7 @@
       let nativePollTimer = null;
       let nativeWokenForPicker = false;
       let nativeStartGraceUntil = 0;
+      let nativeEverRunning = false;
 
       let pickerOpen = false;
       let pickerActiveTab = "monitors"; // "monitors" | "windows"
@@ -3076,6 +3838,9 @@
         nativePollTimer = setInterval(async () => {
           const st = await queryNativeStatus();
           if (st && st.running) {
+            if ((st.kbps && st.kbps > 0) || (st.status && (st.status.includes("推流中") || st.status.includes("直编中")))) {
+              nativeEverRunning = true;
+            }
             nativeStartGraceUntil = 0;
             nativeActive = true;
             nativeFpsLabel = (st.fps && st.fps > 0) ? `${Math.round(st.fps)}fps` : (nativeFpsLabel || "60fps");
@@ -3090,16 +3855,27 @@
               }
             }
             syncShareButtonUI();
-          } else if (Date.now() < nativeStartGraceUntil) {
-            // Startup grace window while native encoder initializes
-            return;
-          } else {
+          } else if (st && !st.running && st.lastError) {
+            nativeStartGraceUntil = 0;
             nativeActive = false;
             nativeFpsLabel = "";
             syncShareButtonUI();
             stopNativeHeartbeat();
+            showRoomErr("极速共享启动失败：" + st.lastError + "（若 UDP 受限可关闭「⚡ 极速」改用浏览器共享并开启「强制 TCP」，或切换首尔节点）");
+          } else if (Date.now() < nativeStartGraceUntil) {
+            // Startup grace window while native encoder initializes
+            return;
+          } else {
+            const hadStarted = nativeEverRunning;
+            nativeActive = false;
+            nativeFpsLabel = "";
+            syncShareButtonUI();
+            stopNativeHeartbeat();
+            if (!hadStarted) {
+              showRoomErr("极速共享未成功推流（连接超时或客户端已退出），可关闭「⚡ 极速」改用浏览器共享或切换节点重试。");
+            }
           }
-        }, 3000);
+        }, 2000);
       }
 
       function triggerProtocolURI(uri) {
@@ -3160,7 +3936,165 @@
       function updatePickerConfirmState() {
         if (!pickerBtnConfirm) return;
         const sel = getActivePickerSelection();
-        pickerBtnConfirm.disabled = pickerStarting || !sel;
+        pickerBtnConfirm.disabled = pickerStarting || pickerUpdating || !sel;
+      }
+
+      let pendingClientUpdate = null;
+      let pickerUpdating = false;
+      let pickerUpdateHideTimer = null;
+
+      function hidePickerUpdateBar(force = false) {
+        if (pickerUpdating && !force) return;
+        if (pickerUpdateHideTimer) { clearTimeout(pickerUpdateHideTimer); pickerUpdateHideTimer = null; }
+        pendingClientUpdate = null;
+        if (pickerUpdateBar) pickerUpdateBar.classList.add("hidden");
+        if (pickerBtnUpdate) {
+          pickerBtnUpdate.classList.remove("hidden");
+          pickerBtnUpdate.disabled = false;
+          pickerBtnUpdate.textContent = "一键更新";
+        }
+        if (pickerLinkDownload) pickerLinkDownload.classList.add("hidden");
+      }
+
+      async function fetchServerClientVersion() {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 2500);
+          const r = await fetch("/api/client-version", { signal: ctrl.signal, cache: "no-store" });
+          clearTimeout(tid);
+          if (!r.ok) return null;
+          return await r.json();
+        } catch {
+          return null;
+        }
+      }
+
+      async function checkNativeClientUpdate(token) {
+        if (!pickerUpdateBar || pickerUpdating) return;
+        const [serverVer, localSt] = await Promise.all([
+          fetchServerClientVersion(),
+          queryNativeStatus(),
+        ]);
+        if (!pickerOpen || token !== pickerLoadToken || pickerUpdating) return;
+        if (!serverVer || !serverVer.available || !serverVer.sha256) {
+          hidePickerUpdateBar();
+          return;
+        }
+        const remoteSha = String(serverVer.sha256).toLowerCase();
+        const localSha = (localSt && localSt.exeSha256) ? String(localSt.exeSha256).toLowerCase() : "";
+        if (localSha && localSha === remoteSha) {
+          hidePickerUpdateBar();
+          return;
+        }
+        if (pickerUpdateHideTimer) { clearTimeout(pickerUpdateHideTimer); pickerUpdateHideTimer = null; }
+        const shortHash = serverVer.shortHash || remoteSha.slice(0, 8);
+        if (pickerLinkDownload) {
+          pickerLinkDownload.href = serverVer.url || "/downloads/TachanShare.exe";
+          pickerLinkDownload.download = "TachanShare.exe";
+        }
+        pickerUpdateBar.classList.remove("hidden");
+        if (pickerUpdateDot) pickerUpdateDot.className = "dot warn";
+        if (localSt && localSt.selfUpdate) {
+          pendingClientUpdate = serverVer;
+          if (pickerUpdateText) {
+            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，点击即可原地更新`;
+          }
+          if (pickerBtnUpdate) {
+            pickerBtnUpdate.classList.remove("hidden");
+            pickerBtnUpdate.disabled = false;
+            pickerBtnUpdate.textContent = "一键更新";
+          }
+          if (pickerLinkDownload) pickerLinkDownload.classList.add("hidden");
+        } else {
+          pendingClientUpdate = null;
+          if (pickerUpdateText) {
+            pickerUpdateText.textContent = `发现新版极速插件 (${shortHash})，当前旧版需最后手动覆盖一次，之后即可网页一键更新`;
+          }
+          if (pickerBtnUpdate) pickerBtnUpdate.classList.add("hidden");
+          if (pickerLinkDownload) {
+            pickerLinkDownload.textContent = "⬇ 下载新版 TachanShare.exe";
+            pickerLinkDownload.classList.remove("hidden");
+          }
+        }
+      }
+
+      async function triggerNativeSelfUpdate() {
+        if (!pendingClientUpdate || pickerUpdating) return;
+        const targetUpdate = pendingClientUpdate;
+        const expectedSha = String(targetUpdate.sha256 || "").toLowerCase();
+        const shortHash = targetUpdate.shortHash || expectedSha.slice(0, 8);
+
+        pickerUpdating = true;
+        updatePickerConfirmState();
+        showPickerInlineErr("");
+        if (pickerUpdateHideTimer) { clearTimeout(pickerUpdateHideTimer); pickerUpdateHideTimer = null; }
+        if (pickerUpdateDot) pickerUpdateDot.className = "dot warn";
+        if (pickerUpdateText) pickerUpdateText.textContent = "正在下载并校验新版插件...";
+        if (pickerBtnUpdate) {
+          pickerBtnUpdate.disabled = true;
+          pickerBtnUpdate.textContent = "更新中...";
+        }
+        if (pickerLinkDownload) pickerLinkDownload.classList.add("hidden");
+
+        try {
+          const r = await fetch(NATIVE_API + "/api/self-update", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              server: location.origin,
+              url: targetUpdate.url || "/downloads/TachanShare.exe",
+              sha256: expectedSha,
+            }),
+          });
+          let respData = null;
+          try { respData = await r.json(); } catch {}
+          if (!r.ok || (respData && respData.ok === false)) {
+            throw new Error((respData && respData.error) || `HTTP ${r.status}`);
+          }
+
+          if (pickerUpdateText) pickerUpdateText.textContent = "校验通过，正在重启插件...";
+          const deadline = Date.now() + 12000;
+          let updated = false;
+          while (Date.now() < deadline) {
+            await new Promise((res) => setTimeout(res, 350));
+            const st = await queryNativeStatus();
+            if (st && st.exeSha256 && String(st.exeSha256).toLowerCase() === expectedSha) {
+              updated = true;
+              break;
+            }
+          }
+          if (!updated) {
+            throw new Error("新插件重启超时，请检查或手动覆盖 TachanShare.exe");
+          }
+
+          pendingClientUpdate = null;
+          pickerUpdating = false;
+          if (pickerUpdateDot) pickerUpdateDot.className = "dot ok";
+          if (pickerUpdateText) pickerUpdateText.textContent = `✓ 已更新到最新版 (${shortHash})`;
+          if (pickerBtnUpdate) pickerBtnUpdate.classList.add("hidden");
+          if (pickerLinkDownload) pickerLinkDownload.classList.add("hidden");
+          if (pickerOpen) {
+            await loadNativeSources(true);
+            pickerUpdateHideTimer = setTimeout(() => {
+              if (!pickerUpdating) hidePickerUpdateBar();
+            }, 2500);
+          }
+        } catch (err) {
+          pickerUpdating = false;
+          showPickerInlineErr("插件自动更新失败：" + ((err && err.message) ? err.message : String(err)));
+          if (pickerUpdateText) pickerUpdateText.textContent = `自动更新失败，可重试或手动下载覆盖 (${shortHash})`;
+          if (pickerBtnUpdate) {
+            pickerBtnUpdate.classList.remove("hidden");
+            pickerBtnUpdate.disabled = false;
+            pickerBtnUpdate.textContent = "重试更新";
+          }
+          if (pickerLinkDownload) {
+            pickerLinkDownload.textContent = "⬇ 下载新版 TachanShare.exe";
+            pickerLinkDownload.classList.remove("hidden");
+          }
+        } finally {
+          updatePickerConfirmState();
+        }
       }
 
       function setPickerTab(tab) {
@@ -3267,6 +4201,17 @@
         card.appendChild(actions);
         wrap.appendChild(card);
         pickerBody.appendChild(wrap);
+        hidePickerUpdateBar();
+        fetchServerClientVersion().then((sv) => {
+          if (!sv || !sv.available || !btnDownload.isConnected) return;
+          btnDownload.href = sv.url || "/downloads/TachanShare.exe";
+          btnDownload.download = "TachanShare.exe";
+          btnDownload.textContent = "⬇ 下载极速共享插件 (TachanShare.exe)";
+          steps.innerHTML =
+            "1. 点击下方按钮下载单文件 <b>TachanShare.exe</b>（零压缩包、零依赖，支持后续网页一键自动更新）。<br/>" +
+            "2. 放到固定目录（如桌面或 D 盘），<b>双击运行一次</b>完成自动注册（如弹 Windows 保护提示，点「更多信息 → 仍要运行」）。<br/>" +
+            "3. 回到本页点击「<b>已运行，重试连接</b>」，浏览器弹窗勾选「始终允许打开 TachanShare」即可。";
+        }).catch(() => {});
       }
 
       function renderPickerGrid() {
@@ -3483,6 +4428,7 @@
 
           renderPickerGrid();
           updatePickerConfirmState();
+          checkNativeClientUpdate(token);
         } finally {
           if (token === pickerLoadToken && pickerBtnRefresh) {
             pickerBtnRefresh.disabled = false;
@@ -3495,6 +4441,7 @@
         pickerOpen = true;
         pickerStarting = false;
         showPickerInlineErr("");
+        hidePickerUpdateBar(true);
         if (pickerChkAudio) pickerChkAudio.checked = chkAudio.checked;
         pickerBtnConfirm.textContent = "共享";
         pickerActiveTab = "monitors";
@@ -3510,6 +4457,8 @@
       function closeNativePickerModal(isCancel = false) {
         pickerOpen = false;
         pickerLoadToken++;
+        pickerUpdating = false;
+        hidePickerUpdateBar(true);
         nativePickerModal.classList.add("hidden");
         showPickerInlineErr("");
         if (isCancel && nativeWokenForPicker && !nativeActive) {
@@ -3520,7 +4469,7 @@
 
       async function confirmNativePickerSelection() {
         const sel = getActivePickerSelection();
-        if (!sel || !room || !sessionCreds || pickerStarting) return;
+        if (!sel || !room || !sessionCreds || pickerStarting || pickerUpdating) return;
 
         pickerStarting = true;
         pickerBtnConfirm.disabled = true;
@@ -3574,8 +4523,9 @@
 
           nativeWokenForPicker = false;
           nativeActive = true;
+          nativeEverRunning = false;
           nativeFpsLabel = cfg.fps === 30 ? "30fps" : "60fps";
-          nativeStartGraceUntil = Date.now() + 7000;
+          nativeStartGraceUntil = Date.now() + 22000;
           closeNativePickerModal(false);
           syncShareButtonUI();
           startNativeHeartbeat();
@@ -3594,6 +4544,7 @@
       if (pickerBtnClose) pickerBtnClose.onclick = () => closeNativePickerModal(true);
       if (pickerBtnCancel) pickerBtnCancel.onclick = () => closeNativePickerModal(true);
       if (pickerBtnConfirm) pickerBtnConfirm.onclick = () => confirmNativePickerSelection();
+      if (pickerBtnUpdate) pickerBtnUpdate.onclick = () => triggerNativeSelfUpdate();
       if (nativePickerModal) {
         nativePickerModal.addEventListener("click", (e) => {
           if (e.target === nativePickerModal) closeNativePickerModal(true);
@@ -3742,13 +4693,17 @@
         localStorage.setItem("sfu_bitrate", bitrateSelect.value);
         applyPresetLive(presetSelect.value);
       };
+      if (bufferSelect) {
+        bufferSelect.onchange = () => setBufferMode(bufferSelect.value);
+      }
 
       btnUnlockAudio.onclick = async () => {
         if (room) {
           try { await room.startAudio(); } catch {}
         }
+        reapplyAllTileAudioPrefs();
         for (const rec of tiles.values()) {
-          if (rec.audioEl) rec.audioEl.play().catch(() => {});
+          if (rec.audioEl && !rec.audioEl.muted) rec.audioEl.play().catch(() => {});
         }
         audioBanner.classList.add("hidden");
       };
@@ -3782,6 +4737,17 @@
         for (const rec of tiles.values()) rec.el.remove();
         tiles.clear();
         pinnedKey = null;
+        ownNativeHelperId = null;
+        viewMode = "single";
+        selectedStreamKey = null;
+        userSelectedStream = false;
+        desiredPubSubs.clear();
+        p2pSharers.clear();
+        tileAudioPrefs.clear();
+        if (streamSwitcher) {
+          streamSwitcher.classList.add("hidden");
+          streamSwitcher.innerHTML = "";
+        }
         audioBanner.classList.add("hidden");
         p2pBanner.classList.add("hidden");
         roomBanner.classList.add("hidden");
@@ -3845,7 +4811,12 @@
 
         nextRoom.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => {
           if (room !== nextRoom) return;
-          if (!nextRoom.canPlaybackAudio) audioBanner.classList.remove("hidden");
+          if (!nextRoom.canPlaybackAudio) {
+            const hasUnmutedAudio = Array.from(tiles.values()).some(
+              (rec) => !rec.isLocal && rec.audioTrack && rec.audioEl && !rec.audioEl.muted
+            );
+            if (hasUnmutedAudio) audioBanner.classList.remove("hidden");
+          }
         });
 
         nextRoom.on(LK.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
@@ -3857,16 +4828,55 @@
           if (room !== nextRoom) return;
           if (isOwnNativeHelper(participant)) {
             syncOwnNativeSubscription(participant);
-            renderMembers();
+          } else {
+            p2pSharers.delete(participant.identity);
           }
+          reconcileStreamSelection();
         });
+
+        nextRoom.on(LK.RoomEvent.TrackUnpublished, (pub, participant) => {
+          if (room !== nextRoom) return;
+          if (pub && pub.trackSid) desiredPubSubs.delete(pub.trackSid);
+          if (isOwnNativeHelper(participant)) {
+            if (!hasSharePublication(participant)) {
+              const rec = tiles.get(participant.identity);
+              if (rec) {
+                clearVideoFromTile(rec);
+                clearAudioFromTile(rec);
+                rec.el.remove();
+                tiles.delete(participant.identity);
+                if (pinnedKey === participant.identity) pinnedKey = null;
+              }
+              if (ownNativeHelperId === participant.identity) ownNativeHelperId = null;
+            }
+          } else if (participant && !hasSharePublication(participant) && !p2pInbound.has(participant.identity)) {
+            removeRemoteTileNow(participant.identity);
+          }
+          reconcileStreamSelection();
+        });
+
+        if (LK.RoomEvent.TrackSubscriptionFailed) {
+          nextRoom.on(LK.RoomEvent.TrackSubscriptionFailed, (trackSidOrPub) => {
+            if (room !== nextRoom) return;
+            const sid = typeof trackSidOrPub === "string" ? trackSidOrPub : (trackSidOrPub && trackSidOrPub.trackSid);
+            if (sid) desiredPubSubs.delete(sid);
+          });
+        }
+
+        if (LK.RoomEvent.Reconnected) {
+          nextRoom.on(LK.RoomEvent.Reconnected, () => {
+            if (room !== nextRoom) return;
+            desiredPubSubs.clear();
+            reconcileStreamSelection();
+          });
+        }
 
         nextRoom.on(LK.RoomEvent.TrackSubscribed, (track, pub, participant) => {
           if (room !== nextRoom) return;
           if (isOwnNativeHelper(participant)) {
             const isAud = track.source === LK.Track.Source.ScreenShareAudio || track.kind === LK.Track.Kind.Audio;
-            if (isAud || !nativeSelfPreviewEnabled) {
-              if (pub && typeof pub.setSubscribed === "function") pub.setSubscribed(false);
+            if (isAud || !nativeSelfPreviewEnabled || !isTileVisible(participant.identity)) {
+              setPubDesiredSub(pub, false);
               syncOwnNativeSubscription(participant);
               return;
             }
@@ -3876,6 +4886,10 @@
             rec.videoTrack = track;
             track.attach(rec.videoEl);
             syncOwnNativeSubscription(participant);
+            return;
+          }
+          if (!isStreamWanted(participant.identity)) {
+            setPubDesiredSub(pub, false);
             return;
           }
           if (track.source === LK.Track.Source.ScreenShare || track.kind === LK.Track.Kind.Video) {
@@ -3903,6 +4917,7 @@
           if (room !== nextRoom) return;
           if (pub.source === LK.Track.Source.ScreenShare && pub.track) {
             attachVideo(participant, pub.track, true, "sfu");
+            reconcileStreamSelection();
           }
         });
 
@@ -3915,8 +4930,23 @@
               localShareMode = null;
               syncShareButtonUI();
             }
+            reconcileStreamSelection();
           }
         });
+
+        const onViewerCountChanged = (p) => {
+          if (getNativeOwner(p)) return;
+          if (!bitrateSelect || bitrateSelect.value !== "auto") return;
+          if ((currentNodeMaxBitrate || 0) >= 50_000_000) return;
+          if (nativeActive && !isSwitchingMode) {
+            scheduleNativeLiveUpdate();
+          } else if (isSharing && localShareMode === "sfu" && room && room.localParticipant) {
+            const pub = room.localParticipant.getTrackPublication(LK.Track.Source.ScreenShare);
+            if (pub && pub.track && pub.track.sender) {
+              applySenderPreset(pub.track.sender, effectivePreset(presetSelect.value));
+            }
+          }
+        };
 
         nextRoom.on(LK.RoomEvent.ParticipantConnected, (p) => {
           if (room !== nextRoom) return;
@@ -3924,13 +4954,25 @@
             syncOwnNativeSubscription(p);
           }
           renderMembers();
-          if (isSharing && localShareMode === "p2p" && localMediaStream && !getNativeOwner(p)) {
-            setTimeout(() => createOutboundP2P(p.identity), 250);
+          onViewerCountChanged(p);
+          if (isSharing && localShareMode === "p2p" && localMediaStream && p2pSessionId && !getNativeOwner(p)) {
+            setTimeout(() => {
+              if (room === nextRoom && isSharing && localShareMode === "p2p" && p2pSessionId) {
+                sendSig({ t: "p2p-announce", sid: p2pSessionId }, [p.identity]);
+              }
+            }, 250);
           }
         });
 
         nextRoom.on(LK.RoomEvent.ParticipantDisconnected, (p) => {
           if (room !== nextRoom) return;
+          p2pSharers.delete(p.identity);
+          if (p.trackPublications) {
+            for (const pub of p.trackPublications.values()) {
+              if (pub && pub.trackSid) desiredPubSubs.delete(pub.trackSid);
+            }
+          }
+          if (ownNativeHelperId === p.identity) ownNativeHelperId = null;
           closeOutboundP2P(p.identity);
           closeInboundP2P(p.identity, true);
           const rec = tiles.get(p.identity);
@@ -3940,10 +4982,10 @@
             rec.el.remove();
             tiles.delete(p.identity);
             if (pinnedKey === p.identity) pinnedKey = null;
-            updateLayout();
           }
           refreshP2pFallbackBanner();
-          renderMembers();
+          reconcileStreamSelection();
+          onViewerCountChanged(p);
         });
 
         nextRoom.on(LK.RoomEvent.Disconnected, () => {
@@ -3952,14 +4994,16 @@
         });
 
         room = nextRoom;
-        await nextRoom.connect(data.wsUrl, data.token, { autoSubscribe: true });
+        await nextRoom.connect(data.wsUrl, data.token, { autoSubscribe: false });
 
         roomLabel.textContent = currentRoomName;
         setConnUI("已连接", "ok");
         joinView.classList.add("hidden");
         roomView.classList.remove("hidden");
-        updateLayout();
-        renderMembers();
+        for (const p of nextRoom.remoteParticipants.values()) {
+          if (isOwnNativeHelper(p)) syncOwnNativeSubscription(p);
+        }
+        reconcileStreamSelection();
 
         try {
           const u = new URL(location.href);
@@ -3968,7 +5012,7 @@
           history.replaceState(null, "", u.toString());
         } catch {}
 
-        setTimeout(() => sendSig({ t: "p2p-need" }), 300);
+        setTimeout(() => sendSig({ t: "p2p-probe" }), 300);
 
         if (statsTimer) clearInterval(statsTimer);
         statsTimer = setInterval(pollStats, 2000);
@@ -4012,6 +5056,16 @@
           tiles.clear();
           pinnedKey = null;
           ownNativeHelperId = null;
+          viewMode = "single";
+          selectedStreamKey = null;
+          userSelectedStream = false;
+          desiredPubSubs.clear();
+          p2pSharers.clear();
+          tileAudioPrefs.clear();
+          if (streamSwitcher) {
+            streamSwitcher.classList.add("hidden");
+            streamSwitcher.innerHTML = "";
+          }
           p2pBanner.classList.add("hidden");
 
           await connectToRoom({

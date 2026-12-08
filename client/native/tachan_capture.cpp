@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <unknwn.h>
 #include <avrt.h>
+#include <timeapi.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
@@ -45,6 +46,17 @@ namespace wgd = winrt::Windows::Graphics::DirectX;
 namespace wgd11 = winrt::Windows::Graphics::DirectX::Direct3D11;
 
 namespace {
+
+struct ScopedTimerResolution {
+    bool active = false;
+    UINT periodMs;
+    explicit ScopedTimerResolution(UINT ms) : periodMs(ms) {
+        active = (timeBeginPeriod(periodMs) == TIMERR_NOERROR);
+    }
+    ~ScopedTimerResolution() {
+        if (active) timeEndPeriod(periodMs);
+    }
+};
 
 static std::string wideToUtf8(const wchar_t* wstr) {
     if (!wstr || !*wstr) return {};
@@ -136,23 +148,23 @@ static int64_t qpcFreq() {
 }
 
 static void computeOutputSize(int srcW, int srcH, int reqW, int reqH, int& outW, int& outH) {
-    if (srcW < 2) srcW = 1920;
-    if (srcH < 2) srcH = 1080;
+    if (srcW < 16) srcW = 1920;
+    if (srcH < 16) srcH = 1080;
     if (reqW <= 0 || reqH <= 0) {
-        outW = srcW & ~1;
-        outH = srcH & ~1;
+        outW = std::max(16, srcW & ~7);
+        outH = std::max(16, srcH & ~7);
         return;
     }
     if (srcW <= reqW && srcH <= reqH) {
-        outW = srcW & ~1;
-        outH = srcH & ~1;
+        outW = std::max(16, srcW & ~7);
+        outH = std::max(16, srcH & ~7);
         return;
     }
     double sx = static_cast<double>(reqW) / static_cast<double>(srcW);
     double sy = static_cast<double>(reqH) / static_cast<double>(srcH);
     double s = std::min(sx, sy);
-    outW = std::max(2, static_cast<int>(srcW * s + 0.5) & ~1);
-    outH = std::max(2, static_cast<int>(srcH * s + 0.5) & ~1);
+    outW = std::max(16, static_cast<int>(srcW * s + 0.5) & ~7);
+    outH = std::max(16, static_cast<int>(srcH * s + 0.5) & ~7);
 }
 
 struct EncodedPacket {
@@ -166,6 +178,7 @@ struct BitstreamInspector {
     std::vector<uint8_t> vps;
     std::vector<uint8_t> sps;
     std::vector<uint8_t> pps;
+    std::vector<uint8_t> av1SeqHdr;
 
     static size_t findStartCode(const uint8_t* p, size_t n, size_t pos, size_t& scLen) {
         for (size_t i = pos; i + 3 <= n; ++i) {
@@ -189,9 +202,10 @@ struct BitstreamInspector {
         if (buf.empty()) return flags;
 
         if (codec == TC_CODEC_AV1) {
-            // Walk top-level OBUs to check for Sequence Header (type 1)
+            // Walk top-level OBUs to cache Sequence Header (type 1) and verify KEY_FRAME
             size_t pos = 0;
             while (pos < buf.size()) {
+                size_t obuStart = pos;
                 uint8_t hdr = buf[pos++];
                 uint8_t obuType = (hdr >> 3) & 0x0F;
                 bool hasExt = (hdr & 0x04) != 0;
@@ -200,22 +214,43 @@ struct BitstreamInspector {
                     if (pos >= buf.size()) break;
                     pos++;
                 }
+                size_t payloadStart = pos;
+                size_t obuEnd = buf.size();
+                if (hasSize) {
+                    uint64_t sz = 0;
+                    int shift = 0;
+                    bool ok = false;
+                    while (pos < buf.size() && shift < 56) {
+                        uint8_t b = buf[pos++];
+                        sz |= static_cast<uint64_t>(b & 0x7F) << shift;
+                        if ((b & 0x80) == 0) { ok = true; break; }
+                        shift += 7;
+                    }
+                    if (!ok || sz > buf.size() - pos) break;
+                    payloadStart = pos;
+                    obuEnd = pos + static_cast<size_t>(sz);
+                }
                 if (obuType == 1) {
                     flags |= TC_PKT_FLAG_HAS_CONFIG;
+                    av1SeqHdr.assign(buf.begin() + obuStart, buf.begin() + obuEnd);
+                } else if ((obuType == 3 || obuType == 6) && payloadStart < obuEnd) {
+                    uint8_t b = buf[payloadStart];
+                    bool showExisting = (b & 0x80) != 0;
+                    uint8_t frameType = (b >> 5) & 0x03;
+                    if (!showExisting && frameType == 0) {
+                        flags |= TC_PKT_FLAG_KEYFRAME;
+                    }
                 }
                 if (!hasSize) break;
-                // Read LEB128 size
-                uint64_t sz = 0;
-                int shift = 0;
-                bool ok = false;
-                while (pos < buf.size() && shift < 56) {
-                    uint8_t b = buf[pos++];
-                    sz |= static_cast<uint64_t>(b & 0x7F) << shift;
-                    if ((b & 0x80) == 0) { ok = true; break; }
-                    shift += 7;
-                }
-                if (!ok || sz > buf.size() - pos) break;
-                pos += static_cast<size_t>(sz);
+                pos = obuEnd;
+            }
+            if ((flags & TC_PKT_FLAG_KEYFRAME) != 0 && (flags & TC_PKT_FLAG_HAS_CONFIG) == 0 && !av1SeqHdr.empty()) {
+                std::vector<uint8_t> prefixed;
+                prefixed.reserve(av1SeqHdr.size() + buf.size());
+                prefixed.insert(prefixed.end(), av1SeqHdr.begin(), av1SeqHdr.end());
+                prefixed.insert(prefixed.end(), buf.begin(), buf.end());
+                buf.swap(prefixed);
+                flags |= TC_PKT_FLAG_HAS_CONFIG;
             }
             return flags;
         }
@@ -356,6 +391,8 @@ struct CaptureSession {
     winrt::com_ptr<ID3D11VideoContext> videoCtx;
     winrt::com_ptr<ID3D11VideoProcessorEnumerator> vpEnum;
     winrt::com_ptr<ID3D11VideoProcessor> vp;
+    winrt::com_ptr<ID3D11VideoProcessorInputView> bgraVpiv;
+    ID3D11Texture2D* bgraVpivTex = nullptr;
     int vpSrcW = 0;
     int vpSrcH = 0;
 
@@ -386,6 +423,7 @@ struct CaptureSession {
     winrt::com_ptr<MftEventCallback> eventCb;
     bool isAsyncMft = false;
     bool isHardwareMft = false;
+    bool useD3d11Surface = false;
     bool mftProvidesSamples = false;
     DWORD mftOutBufSize = 0;
     std::string encoderName;
@@ -397,6 +435,7 @@ struct CaptureSession {
     std::atomic<bool> stopping{false};
     int needInputCount = 0;
     int haveOutputCount = 0;
+    bool hasNewFrame = false;
     bool mftError = false;
     HRESULT lastMftHr = S_OK;
 
@@ -446,12 +485,15 @@ struct CaptureSession {
     }
 
     uint32_t computeTightVbvBytes(uint32_t bps, int32_t fps) const {
-        // Discord/ULL style tight ~4-frame VBV (~67ms @ 60fps) prevents large IDR/scene-change
-        // bursts from overflowing cross-ocean UDP queues and triggering ECMP reordering/loss.
+        // CODECAPI_AVEncCommonBufferSize is specified in BYTES for H.264/HEVC/AV1 MFTs.
+        // Tight ~4-frame VBV (~67ms @ 60fps, capped at 125ms) prevents large IDR/scene-change
+        // micro-bursts from overflowing cross-ocean UDP queues and triggering false GCC overuse.
         int32_t safeFps = std::max<int32_t>(15, fps);
-        uint64_t frameBudgetBits = (static_cast<uint64_t>(bps) * 4ull) / static_cast<uint64_t>(safeFps);
-        uint32_t vbvBits = static_cast<uint32_t>(std::min<uint64_t>(frameBudgetBits, static_cast<uint64_t>(bps) / 8ull));
-        return std::max<uint32_t>(vbvBits, 65536u);
+        uint64_t bytesPerSec = static_cast<uint64_t>(bps) / 8ull;
+        uint64_t frameBudgetBytes = (bytesPerSec * 4ull) / static_cast<uint64_t>(safeFps);
+        uint64_t maxVbvBytes = bytesPerSec / 8ull;
+        uint32_t vbvBytes = static_cast<uint32_t>(std::min<uint64_t>(frameBudgetBytes, maxVbvBytes));
+        return std::max<uint32_t>(vbvBytes, 32768u);
     }
 
     void applyCodecSettings(int32_t kbps, int32_t fps, int32_t gopSec) {
@@ -642,11 +684,18 @@ struct CaptureSession {
                     latestBgraH = static_cast<int>(desc.Height);
                 }
             }
+            bool copied = false;
             if (latestBgra) {
                 d3dCtx->CopyResource(latestBgra.get(), srcTex.get());
                 capturedFrames++;
+                copied = true;
+            }
+            if (copied) {
+                std::lock_guard<std::mutex> clk(ctrlMu);
+                hasNewFrame = true;
             }
         }
+        ctrlCv.notify_one();
 
         if (contentSize.Width > 0 && contentSize.Height > 0 &&
             (contentSize.Width != poolSize.Width || contentSize.Height != poolSize.Height)) {
@@ -664,6 +713,8 @@ struct CaptureSession {
 
     bool ensureVideoProcessor(int srcW, int srcH, std::string& err) {
         if (vp && vpSrcW == srcW && vpSrcH == srcH) return true;
+        bgraVpiv = nullptr;
+        bgraVpivTex = nullptr;
         vp = nullptr;
         vpEnum = nullptr;
 
@@ -715,12 +766,24 @@ struct CaptureSession {
         vpSrcW = srcW;
         vpSrcH = srcH;
 
-        // Pre-allocate GPU NV12 surface pool (once, based on outW x outH)
+        // Pre-allocate GPU NV12 surface pool (or rebuild VPOVs bound to the new vpEnum on resize)
         if (nv12Pool.empty()) {
             const int poolCount = 8;
             nv12Pool.resize(poolCount);
             for (int i = 0; i < poolCount; ++i) {
                 if (!createNv12Slot(nv12Pool[i], err)) return false;
+            }
+        } else {
+            D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd{};
+            ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+            ovd.Texture2D.MipSlice = 0;
+            for (auto& slot : nv12Pool) {
+                slot.vpov = nullptr;
+                hr = videoDev->CreateVideoProcessorOutputView(slot.tex.get(), vpEnum.get(), &ovd, slot.vpov.put());
+                if (FAILED(hr)) {
+                    err = hrStr("CreateVideoProcessorOutputView(rebuild)", hr);
+                    return false;
+                }
             }
         }
         return true;
@@ -758,6 +821,7 @@ struct CaptureSession {
         eventGen = nullptr;
         isAsyncMft = false;
         isHardwareMft = hw;
+        useD3d11Surface = false;
 
         LPWSTR friendly = nullptr;
         UINT32 friendlyLen = 0;
@@ -791,6 +855,7 @@ struct CaptureSession {
                     err = name + ": " + hrStr("MFT_MESSAGE_SET_D3D_MANAGER", hr);
                     return false;
                 }
+                useD3d11Surface = true;
             }
         }
 
@@ -985,16 +1050,21 @@ struct CaptureSession {
             chosen = &tempSlot;
         }
 
-        // Create input view for current BGRA texture and blit BGRA -> NV12 purely on GPU
-        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd{};
-        ivd.FourCC = 0;
-        ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-        ivd.Texture2D.MipSlice = 0;
-        winrt::com_ptr<ID3D11VideoProcessorInputView> vpiv;
-        HRESULT hr = videoDev->CreateVideoProcessorInputView(bgra.get(), vpEnum.get(), &ivd, vpiv.put());
-        if (FAILED(hr)) {
-            err = hrStr("CreateVideoProcessorInputView", hr);
-            return false;
+        // Reuse cached VideoProcessorInputView for the current BGRA texture
+        HRESULT hr = S_OK;
+        if (!bgraVpiv || bgraVpivTex != bgra.get()) {
+            bgraVpiv = nullptr;
+            bgraVpivTex = nullptr;
+            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd{};
+            ivd.FourCC = 0;
+            ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+            ivd.Texture2D.MipSlice = 0;
+            hr = videoDev->CreateVideoProcessorInputView(bgra.get(), vpEnum.get(), &ivd, bgraVpiv.put());
+            if (FAILED(hr)) {
+                err = hrStr("CreateVideoProcessorInputView", hr);
+                return false;
+            }
+            bgraVpivTex = bgra.get();
         }
 
         // Aspect-preserving letterbox destination rect (exact full frame when aspect matches)
@@ -1015,7 +1085,7 @@ struct CaptureSession {
 
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
         stream.Enable = TRUE;
-        stream.pInputSurface = vpiv.get();
+        stream.pInputSurface = bgraVpiv.get();
 
         {
             std::lock_guard<std::mutex> lk(texMu);
@@ -1029,9 +1099,9 @@ struct CaptureSession {
             return false;
         }
 
-        // Wrap GPU NV12 texture into IMFSample (zero CPU copy if hardware MFT!)
+        // Wrap GPU NV12 texture into IMFSample (zero CPU copy when MFT accepted D3D11 manager)
         winrt::com_ptr<IMFMediaBuffer> mfBuf;
-        if (isHardwareMft) {
+        if (useD3d11Surface) {
             hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), chosen->tex.get(), 0, FALSE, mfBuf.put());
             if (FAILED(hr)) {
                 err = hrStr("MFCreateDXGISurfaceBuffer", hr);
@@ -1199,9 +1269,13 @@ struct CaptureSession {
 
                 {
                     std::lock_guard<std::mutex> lk(pktMu);
-                    // Keep queue bounded for real-time low latency (drop oldest non-keyframe if backed up)
-                    while (pktQueue.size() >= 120) {
-                        pktQueue.pop_front();
+                    // Keep queue strictly bounded (~200ms @ 60fps) for real-time low latency.
+                    // On overflow, drop stale frames cleanly and request a fresh IDR instead of breaking P-frame refs.
+                    if (pktQueue.size() >= 12) {
+                        pktQueue.clear();
+                        if ((flags & TC_PKT_FLAG_KEYFRAME) == 0) {
+                            forceIdrPending.store(true, std::memory_order_release);
+                        }
                     }
                     pktQueue.push_back(std::move(pkt));
                 }
@@ -1216,6 +1290,7 @@ struct CaptureSession {
     void workerMain() {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
+        ScopedTimerResolution timerRes(1);
         DWORD mmcssTaskIdx = 0;
         HANDLE mmcssHandle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTaskIdx);
 
@@ -1256,10 +1331,13 @@ struct CaptureSession {
         }
 
         const int64_t freq = qpcFreq();
-        const int64_t frameIntervalQpc = freq / std::max(1, cfg.fps);
-        const LONGLONG frameDur100ns = 10000000LL / std::max(1, cfg.fps);
+        const int64_t safeFps = std::max<int64_t>(1, cfg.fps);
+        const int64_t frameIntervalQpc = freq / safeFps;
+        const int64_t earlySlackQpc = frameIntervalQpc / 6; // ~2.7ms early wake on fresh WGC VSync frame
+        const LONGLONG frameDur100ns = 10000000LL / safeFps;
         const int64_t baseQpc = qpcNow();
         int64_t nextFrameQpc = baseQpc;
+        int64_t scheduledFrames = 0;
 
         HANDLE hTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
@@ -1283,20 +1361,29 @@ struct CaptureSession {
                 }
 
                 bool needIn = false;
+                bool freshFrame = false;
                 bool errFlag = false;
                 {
                     std::lock_guard<std::mutex> lk(ctrlMu);
                     errFlag = mftError;
                     needIn = (needInputCount > 0);
+                    freshFrame = hasNewFrame;
                 }
                 if (errFlag) break;
 
                 int64_t now = qpcNow();
-                if (needIn && (now >= nextFrameQpc || forceIdrPending.load(std::memory_order_acquire))) {
+                bool idrDue = forceIdrPending.load(std::memory_order_acquire);
+                bool freshDue = freshFrame && (now >= nextFrameQpc - earlySlackQpc);
+                bool timerDue = (now >= nextFrameQpc);
+                if (needIn && (idrDue || freshDue || timerDue)) {
                     {
                         std::lock_guard<std::mutex> lk(ctrlMu);
-                        if (needInputCount > 0) needInputCount--;
-                        else needIn = false;
+                        if (needInputCount > 0) {
+                            needInputCount--;
+                            hasNewFrame = false;
+                        } else {
+                            needIn = false;
+                        }
                     }
                     if (needIn) {
                         LONGLONG pts100 = (now - baseQpc) * 10000000LL / freq;
@@ -1314,24 +1401,33 @@ struct CaptureSession {
                                 framesSubmitted.fetch_add(1, std::memory_order_relaxed);
                             }
                         }
-                        nextFrameQpc += frameIntervalQpc;
+                        // Exact rational cadence keeps long-term FPS locked to cfg.fps (zero PLL drift)
+                        // while earlySlackQpc lets fresh WGC frames encode immediately on VSync arrival.
+                        scheduledFrames++;
+                        nextFrameQpc = baseQpc + (scheduledFrames * freq) / safeFps;
                         if (nextFrameQpc < now - frameIntervalQpc) {
-                            nextFrameQpc = now + frameIntervalQpc;
+                            // Real stall recovery: resync schedule cleanly to now
+                            scheduledFrames = ((now - baseQpc) * safeFps) / freq + 1;
+                            nextFrameQpc = baseQpc + (scheduledFrames * freq) / safeFps;
                         }
                         didWork = true;
                     }
                 }
 
                 if (!didWork) {
-                    int64_t waitUs = (nextFrameQpc - qpcNow()) * 1000000LL / freq;
-                    if (!needIn || waitUs <= 0) waitUs = 4000;
-                    if (waitUs > 15000) waitUs = 15000;
+                    int64_t targetWake = freshFrame ? (nextFrameQpc - earlySlackQpc) : nextFrameQpc;
+                    int64_t waitUs = (targetWake - qpcNow()) * 1000000LL / freq;
+                    if (needIn && waitUs <= 0) {
+                        continue;
+                    }
+                    if (!needIn || waitUs <= 0) waitUs = 3000;
+                    if (waitUs > 4000) waitUs = 4000;
                     std::unique_lock<std::mutex> lk(ctrlMu);
                     ctrlCv.wait_for(lk, std::chrono::microseconds(waitUs), [&]() {
                         return stopping.load(std::memory_order_acquire) ||
                                mftError ||
                                haveOutputCount > 0 ||
-                               (needInputCount > 0 && forceIdrPending.load(std::memory_order_acquire));
+                               (needInputCount > 0 && (forceIdrPending.load(std::memory_order_acquire) || (!freshFrame && hasNewFrame)));
                     });
                 }
             } else {
@@ -1424,6 +1520,8 @@ struct CaptureSession {
         {
             std::lock_guard<std::mutex> lk(texMu);
             nv12Pool.clear();
+            bgraVpiv = nullptr;
+            bgraVpivTex = nullptr;
             vp = nullptr;
             vpEnum = nullptr;
             videoCtx = nullptr;

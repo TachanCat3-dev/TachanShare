@@ -189,8 +189,41 @@ INDEX_HTML_PATH = os.environ.get(
     "SHARE_INDEX_HTML",
     os.path.join(_BASE_DIR, "static", "index.html"),
 )
+CLIENT_EXE_PATH = os.environ.get(
+    "SHARE_CLIENT_EXE",
+    os.path.join(os.path.dirname(INDEX_HTML_PATH), "downloads", "TachanShare.exe"),
+)
 _ui_ver_cache_lock = threading.Lock()
 _ui_ver_cache = {"mtime": 0.0, "ver": ""}
+_client_ver_lock = threading.Lock()
+_client_ver_cache = {"mtime": 0.0, "size": -1, "sha256": ""}
+
+
+def get_client_release_info() -> dict:
+    try:
+        st = os.stat(CLIENT_EXE_PATH)
+        if st.st_size <= 0:
+            return {"available": False}
+        with _client_ver_lock:
+            if st.st_mtime != _client_ver_cache["mtime"] or st.st_size != _client_ver_cache["size"]:
+                h = hashlib.sha256()
+                with open(CLIENT_EXE_PATH, "rb") as f:
+                    for chunk in iter(lambda: f.read(65536), b""):
+                        h.update(chunk)
+                _client_ver_cache["sha256"] = h.hexdigest()
+                _client_ver_cache["mtime"] = st.st_mtime
+                _client_ver_cache["size"] = st.st_size
+            sha = _client_ver_cache["sha256"]
+        return {
+            "available": True,
+            "sha256": sha,
+            "shortHash": sha[:8],
+            "size": st.st_size,
+            "mtime": int(st.st_mtime),
+            "url": "/downloads/TachanShare.exe",
+        }
+    except OSError:
+        return {"available": False}
 
 
 def get_ui_version() -> str:
@@ -198,7 +231,7 @@ def get_ui_version() -> str:
         st = os.stat(INDEX_HTML_PATH)
         with _ui_ver_cache_lock:
             if st.st_mtime != _ui_ver_cache["mtime"]:
-                raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(40000)
+                raw = open(INDEX_HTML_PATH, "r", encoding="utf-8", errors="ignore").read(65536)
                 m = re.search(r'PAGE_UI_VERSION\s*=\s*"([^"]+)"', raw)
                 _ui_ver_cache["ver"] = m.group(1) if m else str(int(st.st_mtime))
                 _ui_ver_cache["mtime"] = st.st_mtime
@@ -261,10 +294,14 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self):
-        if self.path == "/api/health":
+        path = self.path.split("?", 1)[0]
+        if path == "/api/health":
             self._send_json(200, {"ok": True})
             return
-        if self.path == "/api/nodes":
+        if path == "/api/client-version":
+            self._send_json(200, get_client_release_info())
+            return
+        if path == "/api/nodes":
             items = []
             for nid, info in NODES.items():
                 items.append({

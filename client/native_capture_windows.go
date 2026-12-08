@@ -420,7 +420,6 @@ func chooseNativeCodecOrder(requested string) []string {
 		add("av1")
 	default: // av1 / auto
 		add("av1")
-		add("h265")
 		add("h264")
 	}
 
@@ -448,7 +447,18 @@ func chooseNativeCodecOrder(requested string) []string {
 			rest = append(rest, c)
 		}
 	}
-	return append(hwFirst, rest...)
+	var swOrder []string
+	for _, c := range rest {
+		if c == "h264" {
+			swOrder = append(swOrder, c)
+		}
+	}
+	for _, c := range rest {
+		if c != "h264" {
+			swOrder = append(swOrder, c)
+		}
+	}
+	return append(hwFirst, swOrder...)
 }
 
 func codecStringToTC(c string) int32 {
