@@ -84,6 +84,8 @@ type ShareConfig struct {
 	Capture    string `json:"capture"`    // "auto", "gfxcapture", "ddagrab"
 	Audio         bool   `json:"audio"`         // capture Windows desktop audio (WASAPI loopback)
 	OwnerIdentity string `json:"ownerIdentity"` // browser participant identity owning this native publisher
+	OwnerClientID string `json:"ownerClientId,omitempty"`
+	Transport     string `json:"transport,omitempty"`
 	Origin        string `json:"origin,omitempty"`
 	FFmpeg        string `json:"ffmpeg"`
 	AutoExit   bool   `json:"autoExit"`
@@ -238,6 +240,9 @@ func fetchToken(cfg ShareConfig) (*tokenResp, error) {
 	}
 	if strings.TrimSpace(cfg.OwnerIdentity) != "" {
 		reqMap["ownerIdentity"] = strings.TrimSpace(cfg.OwnerIdentity)
+	}
+	if strings.TrimSpace(cfg.OwnerClientID) != "" {
+		reqMap["ownerClientId"] = strings.TrimSpace(cfg.OwnerClientID)
 	}
 	body, _ := json.Marshal(reqMap)
 	url := strings.TrimRight(cfg.Server, "/") + "/api/token"
@@ -1462,28 +1467,34 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		},
 	}
 	var room *lksdk.Room
+	connectOpts := []lksdk.ConnectOption{
+		lksdk.WithAutoSubscribe(false),
+		lksdk.WithConnectTimeout(15 * time.Second),
+		lksdk.WithDTLSEllipticCurves(dtlsElliptic.X25519, dtlsElliptic.P256),
+		lksdk.WithRetransmitBufferSize(8192),
+		lksdk.WithCodecs([]livekit.Codec{
+			{Mime: webrtc.MimeTypeOpus},
+			{Mime: webrtc.MimeTypeAV1},
+			{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032"},
+			{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"},
+			{Mime: webrtc.MimeTypeH265},
+			{Mime: webrtc.MimeTypeVP8},
+			{Mime: webrtc.MimeTypeVP9, FmtpLine: "profile-id=0"},
+			{Mime: webrtc.MimeTypeFlexFEC03, FmtpLine: "repair-window=10000000"},
+		}),
+		lksdk.WithPacer(pacerFactory),
+		lksdk.WithIncludeDefaultInterceptors(true),
+		lksdk.WithInterceptors(interceptors),
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Transport), "relay") {
+		connectOpts = append(connectOpts, lksdk.WithICETransportPolicy(webrtc.ICETransportPolicyRelay))
+	}
 	for attempt := 1; attempt <= 2; attempt++ {
 		room, err = lksdk.ConnectToRoomWithToken(
 			tr.WsURL,
 			tr.Token,
 			roomCb,
-			lksdk.WithAutoSubscribe(false),
-			lksdk.WithConnectTimeout(15*time.Second),
-			lksdk.WithDTLSEllipticCurves(dtlsElliptic.X25519, dtlsElliptic.P256),
-			lksdk.WithRetransmitBufferSize(8192),
-			lksdk.WithCodecs([]livekit.Codec{
-				{Mime: webrtc.MimeTypeOpus},
-				{Mime: webrtc.MimeTypeAV1},
-				{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032"},
-				{Mime: webrtc.MimeTypeH264, FmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"},
-				{Mime: webrtc.MimeTypeH265},
-				{Mime: webrtc.MimeTypeVP8},
-				{Mime: webrtc.MimeTypeVP9, FmtpLine: "profile-id=0"},
-				{Mime: webrtc.MimeTypeFlexFEC03, FmtpLine: "repair-window=10000000"},
-			}),
-			lksdk.WithPacer(pacerFactory),
-			lksdk.WithIncludeDefaultInterceptors(true),
-			lksdk.WithInterceptors(interceptors),
+			connectOpts...,
 		)
 		if err == nil || ctx.Err() != nil || attempt == 2 {
 			break
@@ -1935,6 +1946,13 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	lastGccApplyAt := time.Now()
 	ceilingKbps := 0
 	ceilingExpiresAt := time.Time{}
+	activeNativeFPS := curCfg.FPS
+	if activeNativeFPS <= 0 {
+		activeNativeFPS = 60
+	}
+	fpsThrottledAt := time.Time{}
+	nativeCrashCount := 0
+	lastNativeCrashAt := time.Time{}
 
 	if err := startVideo(curCfg, appliedKbps, gopMs, limText); err != nil {
 		return err
@@ -2028,6 +2046,39 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			if err != nil && activeNative != nil {
+				now := time.Now()
+				if now.Sub(lastNativeCrashAt) > 60*time.Second {
+					nativeCrashCount = 0
+				}
+				if nativeCrashCount < 3 {
+					nativeCrashCount++
+					lastNativeCrashAt = now
+					log.Printf("[native-dll] recoverable capture/encoder error (%v), rebuilding pipeline (%d/3)", err, nativeCrashCount)
+					stopVideo()
+					if nativeCrashCount >= 2 && (strings.EqualFold(curCfg.Codec, "av1") || strings.EqualFold(curCfg.Codec, "h265")) {
+						curCfg.Codec = "h264"
+					}
+					select {
+					case <-roomCtx.Done():
+						if ctx.Err() != nil {
+							return nil
+						}
+						return errRoomDisconnected
+					case <-time.After(500 * time.Millisecond):
+					}
+					if rerr := startVideo(curCfg, appliedKbps, gopMs, "采集恢复重连"); rerr == nil {
+						activeNativeFPS = curCfg.FPS
+						if activeNativeFPS <= 0 {
+							activeNativeFPS = 60
+						}
+						fpsThrottledAt = time.Time{}
+						continue
+					} else {
+						return rerr
+					}
+				}
+			}
 			return err
 
 		case newCfg := <-updateCh:
@@ -2052,6 +2103,12 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			}
 			if strings.TrimSpace(newCfg.Capture) != "" {
 				merged.Capture = newCfg.Capture
+			}
+			if strings.TrimSpace(newCfg.OwnerIdentity) != "" {
+				merged.OwnerIdentity = strings.TrimSpace(newCfg.OwnerIdentity)
+			}
+			if strings.TrimSpace(newCfg.OwnerClientID) != "" {
+				merged.OwnerClientID = strings.TrimSpace(newCfg.OwnerClientID)
 			}
 			merged.Audio = newCfg.Audio
 
@@ -2084,6 +2141,11 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 					// 0ms seamless bitrate reconfiguration without restarting capture/encoder
 				} else {
 					appliedKbps = userTargetKbps
+					activeNativeFPS = curCfg.FPS
+					if activeNativeFPS <= 0 {
+						activeNativeFPS = 60
+					}
+					fpsThrottledAt = time.Time{}
 					log.Printf("[update] live reconfigure -> res=%s fps=%d mbps=%d codec=%s audio=%v",
 						curCfg.Res, curCfg.FPS, curCfg.Mbps, curCfg.Codec, curCfg.Audio)
 					if err := startVideo(curCfg, appliedKbps, gopMs, ""); err != nil {
@@ -2159,12 +2221,12 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			if lossPct >= 4.0 || recentUpLossPct >= 3.5 || recentUpNackPct >= 6.0 {
 				fecCtrl.setRatio(8, 2)
 				fecHoldUntil = now.Add(30 * time.Second)
-			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 {
+			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 || rxFreezes >= 2 || rxMaxLoss >= 4.0 {
 				fecCtrl.setRatio(10, 2)
-				fecHoldUntil = now.Add(30 * time.Second)
-			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 {
+				fecHoldUntil = now.Add(35 * time.Second)
+			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 || rxFreezes >= 1 || rxMaxLoss >= 1.5 || pliCount >= 2 {
 				fecCtrl.setRatio(10, 1)
-				fecHoldUntil = now.Add(30 * time.Second)
+				fecHoldUntil = now.Add(45 * time.Second)
 			} else if now.After(fecHoldUntil) {
 				fecCtrl.setRatio(0, 0)
 			}
@@ -2270,6 +2332,29 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 						quietStreak++
 						if quietStreak >= 2 {
 							congStreak = 0
+						}
+					}
+
+					// Dynamic 0ms FPS throttle (60fps -> 30fps under severe low-bitrate congestion, restore after 30s clean)
+					if curCfg.FPS >= 45 && activeNativeFPS > 30 && rxCapKbps <= 4500 && (severe || rxNetFreezes >= 1) {
+						if err := activeNative.SetFPS(30); err == nil {
+							if pll != nil {
+								pll.setFPS(30)
+							}
+							activeNativeFPS = 30
+							fpsThrottledAt = now
+							limText = fmt.Sprintf("稳帧30fps→%s", formatBitrateTag(appliedKbps))
+							log.Printf("[congestion] throttle FPS -> 30fps at %s to stabilize playback", formatBitrateTag(appliedKbps))
+						}
+					} else if activeNativeFPS < curCfg.FPS && !severe && rxNetFreezes == 0 && lossPct < 1.0 && nackPct < 2.0 && rxCapKbps >= 6000 && !fpsThrottledAt.IsZero() && now.Sub(fpsThrottledAt) >= 30*time.Second {
+						if err := activeNative.SetFPS(curCfg.FPS); err == nil {
+							if pll != nil {
+								pll.setFPS(curCfg.FPS)
+							}
+							activeNativeFPS = curCfg.FPS
+							fpsThrottledAt = time.Time{}
+							_, limText = computeDesiredNativeKbps(now)
+							log.Printf("[congestion] link recovered -> restore %dfps", curCfg.FPS)
 						}
 					}
 				} else {
@@ -2378,6 +2463,29 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 						quietStreak++
 						if quietStreak >= 2 {
 							congStreak = 0
+						}
+					}
+
+					// Dynamic 0ms FPS throttle (60fps -> 30fps under severe low-bitrate congestion, restore after 30s clean)
+					if curCfg.FPS >= 45 && activeNativeFPS > 30 && rxCapKbps <= 4500 && (severe || rxNetFreezes >= 1) {
+						if err := activeNative.SetFPS(30); err == nil {
+							if pll != nil {
+								pll.setFPS(30)
+							}
+							activeNativeFPS = 30
+							fpsThrottledAt = now
+							limText = fmt.Sprintf("稳帧30fps→%s", formatBitrateTag(appliedKbps))
+							log.Printf("[congestion] throttle FPS -> 30fps at %s to stabilize playback", formatBitrateTag(appliedKbps))
+						}
+					} else if activeNativeFPS < curCfg.FPS && !severe && rxNetFreezes == 0 && lossPct < 1.0 && nackPct < 2.0 && rxCapKbps >= 6000 && !fpsThrottledAt.IsZero() && now.Sub(fpsThrottledAt) >= 30*time.Second {
+						if err := activeNative.SetFPS(curCfg.FPS); err == nil {
+							if pll != nil {
+								pll.setFPS(curCfg.FPS)
+							}
+							activeNativeFPS = curCfg.FPS
+							fpsThrottledAt = time.Time{}
+							_, limText = computeDesiredNativeKbps(now)
+							log.Printf("[congestion] link recovered -> restore %dfps", curCfg.FPS)
 						}
 					}
 				}
@@ -3112,10 +3220,16 @@ func main() {
 		shutdownApp,
 	)
 
+	var selfUpdating int32
+	relaunchDone := make(chan struct{})
+
 	go func() {
 		tk := time.NewTicker(5 * time.Second)
 		defer tk.Stop()
 		for range tk.C {
+			if atomic.LoadInt32(&selfUpdating) == 1 {
+				continue
+			}
 			state.mu.Lock()
 			ae := state.autoExit
 			running := state.running
@@ -3301,7 +3415,6 @@ func main() {
 			shutdownApp()
 		}()
 	})
-	var selfUpdating int32
 	mux.HandleFunc("/api/self-update", func(w http.ResponseWriter, r *http.Request) {
 		if !guard.writeCORS(w, r) {
 			return
@@ -3471,18 +3584,22 @@ func main() {
 		wasAutoExit := state.autoExit
 		state.mu.Unlock()
 
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		respBytes, _ := json.Marshal(map[string]any{
 			"ok":         true,
 			"restarting": true,
 			"sha256":     expectedHash,
 		})
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(respBytes)))
+		w.Header().Set("Connection", "close")
+		_, _ = w.Write(respBytes)
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
 
 		go func() {
-			time.Sleep(80 * time.Millisecond)
+			defer close(relaunchDone)
+			time.Sleep(250 * time.Millisecond)
 			guard.cleanup()
 			if state.tray != nil {
 				state.tray.remove()
@@ -3539,5 +3656,11 @@ func main() {
 
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("http serve error: %v", err)
+	}
+	if atomic.LoadInt32(&selfUpdating) == 1 {
+		select {
+		case <-relaunchDone:
+		case <-time.After(5 * time.Second):
+		}
 	}
 }

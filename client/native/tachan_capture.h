@@ -76,6 +76,10 @@ TC_API int32_t tc_read_packet(
    Returns 0 on success, negative on error. */
 TC_API int32_t tc_set_bitrate(void* handle, int32_t bitrate_kbps);
 
+/* Update target encode/capture FPS live with 0ms interruption.
+   Returns 0 on success, negative on error. */
+TC_API int32_t tc_set_fps(void* handle, int32_t fps);
+
 /* Request an immediate IDR keyframe on the very next encoded frame (for RTCP PLI).
    Returns 0 on success, negative on error. */
 TC_API int32_t tc_force_idr(void* handle);

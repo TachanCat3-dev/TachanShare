@@ -95,6 +95,7 @@ type nativeCaptureDLL struct {
 	procStart       *syscall.LazyProc
 	procReadPacket  *syscall.LazyProc
 	procSetBitrate  *syscall.LazyProc
+	procSetFPS      *syscall.LazyProc
 	procForceIDR    *syscall.LazyProc
 	procGetInfo     *syscall.LazyProc
 	procStop        *syscall.LazyProc
@@ -174,6 +175,7 @@ func loadNativeCaptureDLL() (*nativeCaptureDLL, error) {
 			procStart:       d.NewProc("tc_start"),
 			procReadPacket:  d.NewProc("tc_read_packet"),
 			procSetBitrate:  d.NewProc("tc_set_bitrate"),
+			procSetFPS:      d.NewProc("tc_set_fps"),
 			procForceIDR:    d.NewProc("tc_force_idr"),
 			procGetInfo:     d.NewProc("tc_get_info"),
 			procStop:        d.NewProc("tc_stop"),
@@ -280,6 +282,24 @@ func (s *nativeCaptureSession) SetBitrate(kbps int32) error {
 	r, _, _ := s.dll.procSetBitrate.Call(h, uintptr(uint32(kbps)))
 	if int32(r) != 0 {
 		return fmt.Errorf("tc_set_bitrate returned %d", int32(r))
+	}
+	return nil
+}
+
+func (s *nativeCaptureSession) SetFPS(fps int) error {
+	s.mu.Lock()
+	h := s.handle
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || h == 0 {
+		return fmt.Errorf("native capture closed")
+	}
+	if s.dll == nil || s.dll.procSetFPS == nil || s.dll.procSetFPS.Find() != nil {
+		return fmt.Errorf("tc_set_fps unavailable")
+	}
+	r, _, _ := s.dll.procSetFPS.Call(h, uintptr(int32(fps)))
+	if int32(r) != 0 {
+		return fmt.Errorf("tc_set_fps returned %d", int32(r))
 	}
 	return nil
 }

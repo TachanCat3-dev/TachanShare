@@ -433,6 +433,8 @@ struct CaptureSession {
     std::mutex ctrlMu;
     std::condition_variable ctrlCv;
     std::atomic<bool> stopping{false};
+    std::atomic<bool> workerError{false};
+    std::atomic<bool> windowClosed{false};
     int needInputCount = 0;
     int haveOutputCount = 0;
     bool hasNewFrame = false;
@@ -441,7 +443,10 @@ struct CaptureSession {
 
     std::atomic<int32_t> pendingBitrateKbps{0};
     std::atomic<int32_t> activeBitrateKbps{0};
+    std::atomic<int32_t> pendingFps{0};
+    std::atomic<int32_t> activeFps{60};
     std::atomic<bool> forceIdrPending{false};
+    bool dropUntilKeyframe = false;
 
     // Latency tracking: PTS (100ns) -> submit QPC
     std::mutex tsMu;
@@ -636,6 +641,7 @@ struct CaptureSession {
         itemClosedToken = captureItem.Closed([guardForClose](wgc::GraphicsCaptureItem const&, winrt::Windows::Foundation::IInspectable const&) {
             std::lock_guard<std::mutex> lk(guardForClose->mu);
             if (guardForClose->owner) {
+                guardForClose->owner->windowClosed.store(true, std::memory_order_release);
                 guardForClose->owner->stopping.store(true, std::memory_order_release);
                 guardForClose->owner->ctrlCv.notify_all();
             }
@@ -1169,9 +1175,10 @@ struct CaptureSession {
         int32_t newKbps = pendingBitrateKbps.exchange(0, std::memory_order_acq_rel);
         if (newKbps > 0) {
             uint32_t bps = static_cast<uint32_t>(std::max(200, newKbps)) * 1000u;
+            int32_t curFps = activeFps.load(std::memory_order_relaxed);
             setCodecU32(CODECAPI_AVEncCommonMeanBitRate, bps);
             setCodecU32(CODECAPI_AVEncCommonMaxBitRate, bps);
-            setCodecU32(CODECAPI_AVEncCommonBufferSize, computeTightVbvBytes(bps, cfg.fps));
+            setCodecU32(CODECAPI_AVEncCommonBufferSize, computeTightVbvBytes(bps, curFps));
             activeBitrateKbps.store(newKbps, std::memory_order_relaxed);
             bitrateUpdates.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1270,12 +1277,19 @@ struct CaptureSession {
                 {
                     std::lock_guard<std::mutex> lk(pktMu);
                     // Keep queue strictly bounded (~200ms @ 60fps) for real-time low latency.
-                    // On overflow, drop stale frames cleanly and request a fresh IDR instead of breaking P-frame refs.
+                    // On overflow, drop stale frames cleanly and discard P-frames until a fresh IDR arrives.
                     if (pktQueue.size() >= 12) {
                         pktQueue.clear();
+                        dropUntilKeyframe = true;
                         if ((flags & TC_PKT_FLAG_KEYFRAME) == 0) {
                             forceIdrPending.store(true, std::memory_order_release);
                         }
+                    }
+                    if (dropUntilKeyframe) {
+                        if ((flags & TC_PKT_FLAG_KEYFRAME) == 0) {
+                            return true;
+                        }
+                        dropUntilKeyframe = false;
                     }
                     pktQueue.push_back(std::move(pkt));
                 }
@@ -1331,17 +1345,38 @@ struct CaptureSession {
         }
 
         const int64_t freq = qpcFreq();
-        const int64_t safeFps = std::max<int64_t>(1, cfg.fps);
-        const int64_t frameIntervalQpc = freq / safeFps;
-        const int64_t earlySlackQpc = frameIntervalQpc / 6; // ~2.7ms early wake on fresh WGC VSync frame
-        const LONGLONG frameDur100ns = 10000000LL / safeFps;
-        const int64_t baseQpc = qpcNow();
+        int64_t safeFps = std::max<int64_t>(1, cfg.fps);
+        activeFps.store(static_cast<int32_t>(safeFps), std::memory_order_relaxed);
+        int64_t frameIntervalQpc = freq / safeFps;
+        int64_t earlySlackQpc = frameIntervalQpc / 6; // ~2.7ms early wake on fresh WGC VSync frame
+        LONGLONG frameDur100ns = 10000000LL / safeFps;
+        int64_t baseQpc = qpcNow();
         int64_t nextFrameQpc = baseQpc;
         int64_t scheduledFrames = 0;
+        int consecutivePrepFails = 0;
+        int consecutiveInputFails = 0;
 
         HANDLE hTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
         while (!stopping.load(std::memory_order_acquire)) {
+            int32_t nextFps = pendingFps.exchange(0, std::memory_order_acq_rel);
+            if (nextFps > 0 && nextFps != safeFps) {
+                safeFps = nextFps;
+                activeFps.store(nextFps, std::memory_order_relaxed);
+                frameIntervalQpc = freq / safeFps;
+                earlySlackQpc = frameIntervalQpc / 6;
+                frameDur100ns = 10000000LL / safeFps;
+                baseQpc = qpcNow();
+                scheduledFrames = 0;
+                nextFrameQpc = baseQpc;
+                uint32_t curBps = static_cast<uint32_t>(std::max<int32_t>(200, activeBitrateKbps.load(std::memory_order_relaxed))) * 1000u;
+                setCodecU32(CODECAPI_AVEncCommonBufferSize, computeTightVbvBytes(curBps, nextFps));
+                setCodecU32(CODECAPI_AVEncMPVGOPSize, static_cast<uint32_t>(std::max(1, nextFps * cfg.gop_sec)));
+            }
+            if (d3dDevice && FAILED(d3dDevice->GetDeviceRemovedReason())) {
+                workerError.store(true, std::memory_order_release);
+                break;
+            }
             if (isAsyncMft) {
                 // First drain any available encoded outputs immediately
                 bool didWork = false;
@@ -1369,7 +1404,10 @@ struct CaptureSession {
                     needIn = (needInputCount > 0);
                     freshFrame = hasNewFrame;
                 }
-                if (errFlag) break;
+                if (errFlag) {
+                    workerError.store(true, std::memory_order_release);
+                    break;
+                }
 
                 int64_t now = qpcNow();
                 bool idrDue = forceIdrPending.load(std::memory_order_acquire);
@@ -1390,6 +1428,7 @@ struct CaptureSession {
                         winrt::com_ptr<IMFSample> sample;
                         std::string serr;
                         if (prepareNv12Sample(sample, pts100, frameDur100ns, serr)) {
+                            consecutivePrepFails = 0;
                             applyDynamicControlsBeforeInput();
                             {
                                 std::lock_guard<std::mutex> lk(tsMu);
@@ -1398,10 +1437,23 @@ struct CaptureSession {
                             }
                             HRESULT hr = mft->ProcessInput(0, sample.get(), 0);
                             if (SUCCEEDED(hr)) {
+                                consecutiveInputFails = 0;
                                 framesSubmitted.fetch_add(1, std::memory_order_relaxed);
+                            } else if (hr != MF_E_NOTACCEPTING) {
+                                consecutiveInputFails++;
+                                if (consecutiveInputFails >= 6) {
+                                    workerError.store(true, std::memory_order_release);
+                                    break;
+                                }
+                            }
+                        } else {
+                            consecutivePrepFails++;
+                            if (consecutivePrepFails >= 6 || (d3dDevice && FAILED(d3dDevice->GetDeviceRemovedReason()))) {
+                                workerError.store(true, std::memory_order_release);
+                                break;
                             }
                         }
-                        // Exact rational cadence keeps long-term FPS locked to cfg.fps (zero PLL drift)
+                        // Exact rational cadence keeps long-term FPS locked to active fps (zero PLL drift)
                         // while earlySlackQpc lets fresh WGC frames encode immediately on VSync arrival.
                         scheduledFrames++;
                         nextFrameQpc = baseQpc + (scheduledFrames * freq) / safeFps;
@@ -1426,6 +1478,7 @@ struct CaptureSession {
                     ctrlCv.wait_for(lk, std::chrono::microseconds(waitUs), [&]() {
                         return stopping.load(std::memory_order_acquire) ||
                                mftError ||
+                               pendingFps.load(std::memory_order_relaxed) > 0 ||
                                haveOutputCount > 0 ||
                                (needInputCount > 0 && (forceIdrPending.load(std::memory_order_acquire) || (!freshFrame && hasNewFrame)));
                     });
@@ -1449,16 +1502,31 @@ struct CaptureSession {
                 winrt::com_ptr<IMFSample> sample;
                 std::string serr;
                 if (prepareNv12Sample(sample, pts100, frameDur100ns, serr)) {
+                    consecutivePrepFails = 0;
                     applyDynamicControlsBeforeInput();
                     {
                         std::lock_guard<std::mutex> lk(tsMu);
                         if (submitTimes.size() > 64) submitTimes.pop_front();
                         submitTimes.emplace_back(pts100, qpcNow());
                     }
-                    if (SUCCEEDED(mft->ProcessInput(0, sample.get(), 0))) {
+                    HRESULT hr = mft->ProcessInput(0, sample.get(), 0);
+                    if (SUCCEEDED(hr)) {
+                        consecutiveInputFails = 0;
                         framesSubmitted.fetch_add(1, std::memory_order_relaxed);
+                    } else if (hr != MF_E_NOTACCEPTING) {
+                        consecutiveInputFails++;
+                        if (consecutiveInputFails >= 6) {
+                            workerError.store(true, std::memory_order_release);
+                            break;
+                        }
                     }
                     while (drainOneOutput()) {}
+                } else {
+                    consecutivePrepFails++;
+                    if (consecutivePrepFails >= 6 || (d3dDevice && FAILED(d3dDevice->GetDeviceRemovedReason()))) {
+                        workerError.store(true, std::memory_order_release);
+                        break;
+                    }
                 }
                 nextFrameQpc += frameIntervalQpc;
                 if (nextFrameQpc < now - frameIntervalQpc) {
@@ -1641,6 +1709,8 @@ TC_API void* tc_start(const tc_config* cfg, char* err_buf, int32_t err_cap) {
     if (sess->cfg.fps <= 0) sess->cfg.fps = 60;
     if (sess->cfg.bitrate_kbps <= 0) sess->cfg.bitrate_kbps = 8000;
     if (sess->cfg.gop_sec <= 0) sess->cfg.gop_sec = 2;
+    sess->activeFps.store(sess->cfg.fps, std::memory_order_relaxed);
+    sess->activeBitrateKbps.store(sess->cfg.bitrate_kbps, std::memory_order_relaxed);
 
     CaptureSession* raw = sess.get();
     sess->worker = std::thread([raw]() { raw->workerMain(); });
@@ -1678,7 +1748,8 @@ TC_API int32_t tc_read_packet(
         }
     }
     if (sess->pktQueue.empty()) {
-        return sess->pktClosed ? TC_READ_CLOSED : TC_READ_TIMEOUT;
+        if (!sess->pktClosed) return TC_READ_TIMEOUT;
+        return sess->workerError.load(std::memory_order_acquire) ? TC_READ_ERR : TC_READ_CLOSED;
     }
 
     auto& front = sess->pktQueue.front();
@@ -1697,6 +1768,16 @@ TC_API int32_t tc_set_bitrate(void* handle, int32_t bitrate_kbps) {
     auto* sess = static_cast<CaptureSession*>(handle);
     if (!sess || bitrate_kbps < 200) return -1;
     sess->pendingBitrateKbps.store(bitrate_kbps, std::memory_order_release);
+    sess->ctrlCv.notify_all();
+    return 0;
+}
+
+TC_API int32_t tc_set_fps(void* handle, int32_t fps) {
+    auto* sess = static_cast<CaptureSession*>(handle);
+    if (!sess || fps <= 0) return -1;
+    if (fps < 15) fps = 15;
+    if (fps > 60) fps = 60;
+    sess->pendingFps.store(fps, std::memory_order_release);
     sess->ctrlCv.notify_all();
     return 0;
 }
@@ -1720,7 +1801,7 @@ TC_API int32_t tc_get_info(void* handle, char* out_json, int32_t out_cap) {
         << "\"asyncMft\":" << (sess->isAsyncMft ? "true" : "false") << ","
         << "\"width\":" << sess->outW << ","
         << "\"height\":" << sess->outH << ","
-        << "\"fps\":" << sess->cfg.fps << ","
+        << "\"fps\":" << sess->activeFps.load(std::memory_order_relaxed) << ","
         << "\"bitrateKbps\":" << sess->activeBitrateKbps.load(std::memory_order_relaxed) << ","
         << "\"framesSubmitted\":" << sess->framesSubmitted.load(std::memory_order_relaxed) << ","
         << "\"packetsEmitted\":" << sess->packetsEmitted.load(std::memory_order_relaxed) << ","
