@@ -1971,6 +1971,17 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		return 2500
 	}
 
+	isUplinkCongested := func() bool {
+		// Ignore single-tick ~2% RTCP RR loss noise when NACK stays < 1.5%;
+		// require sustained NACK (>=2.5%), heavy loss (>=2.5%), or corroborated loss+NACK (>=1.5% each).
+		return recentUpNackPct >= 2.5 ||
+			recentUpLossPct >= 2.5 ||
+			(recentUpLossPct >= 1.5 && recentUpNackPct >= 1.5)
+	}
+	isUplinkClean := func() bool {
+		return !isUplinkCongested() && recentUpLossPct < 1.2 && recentUpNackPct < 2.0
+	}
+
 	computeDesiredNativeKbps := func(now time.Time) (int, string) {
 		floorKbps := nativeFloorKbps()
 		desired := userTargetKbps
@@ -1979,14 +1990,14 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			desired = rxCapKbps
 			reason = fmt.Sprintf("拥塞保护→%s", formatBitrateTag(desired))
 		}
-		// Only let Pion GCC throttle below userTarget when actual uplink loss/NACK exists;
-		// zero-loss cross-ocean delay jitter or downstream rxCap throttling should not unlock misestimated uplink GCC.
-		if gccActive.Load() && (recentUpLossPct >= 1.0 || recentUpNackPct >= 2.0) {
+		// Only let Pion GCC throttle below userTarget when sustained/corroborated uplink loss/NACK exists;
+		// zero-loss cross-ocean delay jitter or single-tick 2% RR noise should not unlock misestimated uplink GCC.
+		if gccActive.Load() && isUplinkCongested() {
 			age := time.Duration(now.UnixNano() - gccLastUpdateNs.Load())
 			if age < 6*time.Second {
 				// Leave 8% headroom for RTP/SRTP + NACK overhead so wire rate stays under GCC capacity.
 				gEff := int(float64(gccSmoothKbps.Load()) * 0.92)
-				if recentUpLossPct < 1.5 && recentUpNackPct < 3.0 {
+				if recentUpLossPct < 2.5 && recentUpNackPct < 3.5 {
 					zeroLossFloor := max(floorKbps, userTargetKbps/2)
 					if gEff < zeroLossFloor {
 						gEff = zeroLossFloor
@@ -2001,11 +2012,19 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				}
 			}
 		}
-		if appliedKbps < desired && rxCapKbps >= userTargetKbps && now.Sub(sessionStartAt) < 12*time.Second {
-			step := appliedKbps + 2500
+		if appliedKbps < desired {
+			// After a GCC or congestion drop, ramp back gently (+1 Mbps per 3s) instead of
+			// snapping straight back to userTargetKbps (which causes VBV sawtooth freezes).
+			maxStep := 1000
+			labelPrefix := "恢复→"
+			if rxCapKbps >= userTargetKbps && now.Sub(sessionStartAt) < 12*time.Second {
+				maxStep = 2500
+				labelPrefix = "慢启动→"
+			}
+			step := appliedKbps + maxStep
 			if step < desired {
 				desired = step
-				reason = fmt.Sprintf("慢启动→%s", formatBitrateTag(step))
+				reason = fmt.Sprintf("%s%s", labelPrefix, formatBitrateTag(step))
 			}
 		}
 		if desired < floorKbps {
@@ -2160,11 +2179,12 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				continue
 			}
 			now := time.Now()
-			upClean := recentUpLossPct < 1.0 && recentUpNackPct < 2.0
-			rampingUp := appliedKbps < userTargetKbps && rxCapKbps >= userTargetKbps && upClean
+			upClean := isUplinkClean()
+			inSlowStart := rxCapKbps >= userTargetKbps && now.Sub(sessionStartAt) < 12*time.Second
+			rampingUp := appliedKbps < min(rxCapKbps, userTargetKbps) && upClean
 			if upClean {
 				minWait := 3 * time.Second
-				if rampingUp {
+				if inSlowStart && rampingUp {
 					minWait = 2 * time.Second
 				}
 				if !lastGccApplyAt.IsZero() && now.Sub(lastGccApplyAt) < minWait {
@@ -2173,10 +2193,19 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			}
 			desiredKbps, nextLim := computeDesiredNativeKbps(now)
 			diff := desiredKbps - appliedKbps
+			if diff > 0 {
+				rampWait := 3 * time.Second
+				if inSlowStart {
+					rampWait = 2 * time.Second
+				}
+				if !upClean || (!lastGccApplyAt.IsZero() && now.Sub(lastGccApplyAt) < rampWait) {
+					continue
+				}
+			}
 			dropThresh := max(250, appliedKbps*8/100)
 			riseThresh := max(400, appliedKbps*10/100)
 			if rampingUp {
-				riseThresh = 1000
+				riseThresh = 800
 			} else if upClean {
 				dropThresh = max(600, appliedKbps*15/100)
 				riseThresh = max(800, appliedKbps*15/100)
