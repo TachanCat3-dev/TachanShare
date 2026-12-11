@@ -1389,7 +1389,7 @@
   <script src="/livekit-client.umd.min.js"></script>
   <script>
     (() => {
-      const PAGE_UI_VERSION = "20261208-v28-discord";
+      const PAGE_UI_VERSION = "20261211-v29-discord";
       const h264ProfileRank = (fmtp) => {
         const s = String(fmtp || "").toLowerCase();
         const pm1 = s.includes("packetization-mode=1") || !s.includes("packetization-mode=0");
@@ -3711,6 +3711,7 @@
         }
         rec.prevBytes = 0; rec.prevTs = 0; rec.prevLost = 0; rec.prevPkts = 0;
         rec.prevFreezes = 0; rec.cleanRecvPolls = 0;
+        rec.attachedAt = Date.now();
         renderMembers();
       }
 
@@ -4691,9 +4692,13 @@
               } else {
                 rec.decodeStallPolls = 0;
               }
-              // Downstream congestion feedback -> publisher (include NACK-recovered freezes & high jitter-buffer delay)
+              // Downstream congestion feedback -> publisher (include NACK-recovered freezes & high jitter-buffer delay;
+              // skip the first 4000ms after attach so initial join PLI/jitter spikes don't throttle the publisher)
+              rec.attachedAt = rec.attachedAt || nowMs;
+              const pastWarmup = (nowMs - rec.attachedAt) >= 4000;
               const netFreeze = freezeDelta > 0 && (intervalLossPct >= 0.5 || nackDelta >= 3 || jbMs >= 160 || jitterMs >= 25 || freezeDelta >= 2);
               if (
+                pastWarmup &&
                 room && room.state === LK.ConnectionState.Connected &&
                 (intervalLossPct >= 2.5 || netFreeze || (nackDelta >= 40 && intervalLossPct >= 0.5)) &&
                 nowMs - (rec.lastCongSentAt || 0) >= 1500

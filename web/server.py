@@ -92,21 +92,60 @@ def make_livekit_jwt(
     return f"{h_b64}.{p_b64}.{b64url(sig)}"
 
 
-def make_admin_jwt(api_key: str, api_secret: str) -> str:
+def make_admin_jwt(api_key: str, api_secret: str, room: str = "") -> str:
     now = int(time.time())
     header = {"alg": "HS256", "typ": "JWT"}
+    video_grant = {"roomList": True, "roomAdmin": True}
+    if room:
+        video_grant["room"] = room
     payload = {
         "iss": api_key,
         "sub": "room-locator",
         "nbf": now - 5,
         "exp": now + 60,
-        "video": {"roomList": True, "roomAdmin": True},
+        "video": video_grant,
     }
     h_b64 = b64url(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     p_b64 = b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{h_b64}.{p_b64}".encode("ascii")
     sig = hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
     return f"{h_b64}.{p_b64}.{b64url(sig)}"
+
+
+def _count_human_participants(participants: list, fallback_p: int, fallback_pub: int) -> tuple:
+    if not isinstance(participants, list) or not participants:
+        return fallback_p, fallback_pub
+    present_ids = {
+        p.get("identity")
+        for p in participants
+        if isinstance(p, dict) and p.get("identity")
+    }
+    human_p = 0
+    pub_owners = set()
+    for p in participants:
+        if not isinstance(p, dict):
+            continue
+        ident = p.get("identity") or ""
+        owner = ""
+        raw_meta = p.get("metadata") or ""
+        if raw_meta:
+            try:
+                meta = json.loads(raw_meta)
+                if isinstance(meta, dict):
+                    o = meta.get("nativeOf")
+                    if isinstance(o, str) and o.strip():
+                        owner = o.strip()
+            except Exception:
+                pass
+        is_bound_helper = bool(owner and owner in present_ids)
+        if not is_bound_helper:
+            human_p += 1
+        tracks = p.get("tracks") or []
+        if tracks:
+            pub_owners.add(owner if is_bound_helper else ident)
+    p_cnt = max(1, human_p)
+    pub_cnt = len(pub_owners) if pub_owners else fallback_pub
+    return p_cnt, pub_cnt
 
 
 def _node_http_url(nid: str, info: dict) -> str:
@@ -168,6 +207,39 @@ def _query_one_node(nid: str, info: dict) -> dict:
                     p_cnt = int(r.get("numParticipants") or r.get("num_participants") or 0)
                     pub_cnt = int(r.get("numPublishers") or r.get("num_publishers") or 0)
                     rooms[rname] = {"participants": p_cnt, "publishers": pub_cnt}
+
+                # Exclude bound nativeOf helper participants so channel counts reflect real humans
+                lp_path = f"{base_path}/twirp/livekit.RoomService/ListParticipants"
+                for rname, rstat in list(rooms.items()):
+                    if rstat["publishers"] <= 0 or rstat["participants"] < 2:
+                        continue
+                    try:
+                        lp_tok = make_admin_jwt(info["api_key"], info["api_secret"], room=rname)
+                        lp_headers = {
+                            "Authorization": f"Bearer {lp_tok}",
+                            "Content-Type": "application/json",
+                            "Connection": "keep-alive",
+                        }
+                        lp_body = json.dumps({"room": rname}).encode("utf-8")
+                        conn.request("POST", lp_path, body=lp_body, headers=lp_headers)
+                        lp_resp = conn.getresponse()
+                        lp_raw = lp_resp.read()
+                        if lp_resp.status == 200:
+                            lp_data = json.loads(lp_raw.decode("utf-8"))
+                            hp, hpub = _count_human_participants(
+                                lp_data.get("participants") or [],
+                                rstat["participants"],
+                                rstat["publishers"],
+                            )
+                            rooms[rname] = {"participants": hp, "publishers": hpub}
+                    except Exception:
+                        old = _node_http_conns.pop(nid, None)
+                        if old is not None:
+                            try:
+                                old.close()
+                            except Exception:
+                                pass
+                        break
                 return {"ok": True, "rooms": rooms}
             except Exception:
                 old = _node_http_conns.pop(nid, None)

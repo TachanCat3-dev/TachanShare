@@ -40,11 +40,9 @@ import (
 	dtlsElliptic "github.com/pion/dtls/v3/pkg/crypto/elliptic"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
-	"github.com/pion/interceptor/pkg/flexfec"
 	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/rtcp"
-	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/pion/webrtc/v4/pkg/media/h264reader"
@@ -846,12 +844,13 @@ func formatBitrateTag(kbps int) string {
 // from LiveKit SFU so TachanShare can detect link saturation (e.g. 50Mbps on a 30Mbps uplink)
 // and automatically step down FFmpeg bitrate before an infinite retransmission storm develops.
 type rtcpCongestionMonitor struct {
-	nackPkts    int64
-	pliCount    int64
-	maxFracLost uint32
-	pliMu       sync.Mutex
-	onPLI       func()
-	lastPLINs   int64
+	nackPkts       int64
+	pliCount       int64
+	maxFracLost    uint32
+	pliMu          sync.Mutex
+	onPLI          func()
+	lastPLITime    time.Time
+	recentPLITimes []time.Time
 }
 
 func (m *rtcpCongestionMonitor) setOnPLI(fn func()) {
@@ -861,15 +860,26 @@ func (m *rtcpCongestionMonitor) setOnPLI(fn func()) {
 }
 
 func (m *rtcpCongestionMonitor) triggerPLI() {
-	now := time.Now().UnixNano()
-	prev := atomic.LoadInt64(&m.lastPLINs)
-	if now-prev < int64(1500*time.Millisecond) {
-		return
-	}
-	if !atomic.CompareAndSwapInt64(&m.lastPLINs, prev, now) {
-		return
-	}
+	now := time.Now()
 	m.pliMu.Lock()
+	kept := m.recentPLITimes[:0]
+	for _, ts := range m.recentPLITimes {
+		if now.Sub(ts) <= 10*time.Second {
+			kept = append(kept, ts)
+		}
+	}
+	m.recentPLITimes = kept
+
+	cooldown := 1500 * time.Millisecond
+	if len(m.recentPLITimes) >= 3 {
+		cooldown = 3000 * time.Millisecond
+	}
+	if !m.lastPLITime.IsZero() && now.Sub(m.lastPLITime) < cooldown {
+		m.pliMu.Unlock()
+		return
+	}
+	m.lastPLITime = now
+	m.recentPLITimes = append(m.recentPLITimes, now)
 	fn := m.onPLI
 	m.pliMu.Unlock()
 	if fn != nil {
@@ -938,228 +948,6 @@ type rtcpCongestionFactory struct {
 
 func (f *rtcpCongestionFactory) NewInterceptor(_ string) (interceptor.Interceptor, error) {
 	return &rtcpCongestionInterceptor{mon: f.mon}, nil
-}
-
-type adaptiveFlexFECController struct {
-	mediaPackets atomic.Int32
-	fecPackets   atomic.Int32
-	fecSent      atomic.Int64
-	bound        atomic.Bool
-	fecPT        atomic.Uint32
-	fecSSRC      atomic.Uint32
-}
-
-func (c *adaptiveFlexFECController) setRatio(mediaN, fecN int) {
-	if mediaN <= 0 || fecN <= 0 {
-		c.mediaPackets.Store(0)
-		c.fecPackets.Store(0)
-		return
-	}
-	c.mediaPackets.Store(int32(mediaN))
-	c.fecPackets.Store(int32(fecN))
-}
-
-func (c *adaptiveFlexFECController) currentPct() int {
-	m := int(c.mediaPackets.Load())
-	f := int(c.fecPackets.Load())
-	if m <= 0 || f <= 0 {
-		return 0
-	}
-	return int(math.Round(float64(f) * 100.0 / float64(m)))
-}
-
-func (c *adaptiveFlexFECController) snapshotSent() int64 {
-	return c.fecSent.Swap(0)
-}
-
-type adaptiveFlexFECFactory struct {
-	ctrl *adaptiveFlexFECController
-}
-
-func (f *adaptiveFlexFECFactory) NewInterceptor(_ string) (interceptor.Interceptor, error) {
-	return &adaptiveFlexFECInterceptor{
-		ctrl:    f.ctrl,
-		encFac:  flexfec.FlexEncoder03Factory{},
-		streams: make(map[uint32]*flexFECStreamState),
-	}, nil
-}
-
-type flexFECStreamState struct {
-	mu           sync.Mutex
-	encoder      flexfec.FlexEncoder
-	packetBuffer []rtp.Packet
-	lastSeq      uint16
-	hasLastSeq   bool
-	errLogCount  int
-}
-
-type adaptiveFlexFECInterceptor struct {
-	interceptor.NoOp
-	ctrl    *adaptiveFlexFECController
-	encFac  flexfec.EncoderFactory
-	mu      sync.Mutex
-	streams map[uint32]*flexFECStreamState
-}
-
-func (fi *adaptiveFlexFECInterceptor) BindLocalStream(
-	info *interceptor.StreamInfo, writer interceptor.RTPWriter,
-) interceptor.RTPWriter {
-	if info == nil || info.PayloadTypeForwardErrorCorrection == 0 || info.SSRCForwardErrorCorrection == 0 {
-		return writer
-	}
-	if !strings.HasPrefix(strings.ToLower(info.MimeType), "video/") {
-		return writer
-	}
-	mediaSSRC := info.SSRC
-	st := &flexFECStreamState{
-		encoder:      fi.encFac.NewEncoder(info.PayloadTypeForwardErrorCorrection, info.SSRCForwardErrorCorrection),
-		packetBuffer: make([]rtp.Packet, 0, 16),
-	}
-	fi.mu.Lock()
-	fi.streams[mediaSSRC] = st
-	fi.mu.Unlock()
-
-	if fi.ctrl != nil {
-		fi.ctrl.bound.Store(true)
-		fi.ctrl.fecPT.Store(uint32(info.PayloadTypeForwardErrorCorrection))
-		fi.ctrl.fecSSRC.Store(info.SSRCForwardErrorCorrection)
-	}
-	log.Printf("[flexfec] bound video ssrc=%d mime=%s fecPT=%d fecSSRC=%d",
-		mediaSSRC, info.MimeType, info.PayloadTypeForwardErrorCorrection, info.SSRCForwardErrorCorrection)
-
-	return interceptor.RTPWriterFunc(func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
-		n, err := writer.Write(header, payload, attributes)
-		if err != nil || fi.ctrl == nil || header == nil || header.SSRC != mediaSSRC {
-			return n, err
-		}
-		mediaN := int(fi.ctrl.mediaPackets.Load())
-		fecN := int(fi.ctrl.fecPackets.Load())
-		if mediaN <= 0 || fecN <= 0 {
-			st.mu.Lock()
-			if len(st.packetBuffer) > 0 {
-				st.packetBuffer = st.packetBuffer[:0]
-			}
-			st.mu.Unlock()
-			return n, nil
-		}
-
-		plCopy := make([]byte, len(payload))
-		copy(plCopy, payload)
-		pkt := rtp.Packet{
-			Header:  header.Clone(),
-			Payload: plCopy,
-		}
-
-		var fecPkts []rtp.Packet
-		skipPkt := false
-		st.mu.Lock()
-		if st.hasLastSeq {
-			diff := int16(header.SequenceNumber - st.lastSeq)
-			if diff <= 0 {
-				skipPkt = true
-			} else if diff > 1 {
-				st.packetBuffer = st.packetBuffer[:0]
-			}
-		}
-		if !skipPkt {
-			st.lastSeq = header.SequenceNumber
-			st.hasLastSeq = true
-			st.packetBuffer = append(st.packetBuffer, pkt)
-			if len(st.packetBuffer) >= mediaN {
-				fecPkts = st.encoder.EncodeFec(st.packetBuffer, uint32(fecN))
-				st.packetBuffer = st.packetBuffer[:0]
-			}
-		}
-		st.mu.Unlock()
-		if skipPkt {
-			return n, nil
-		}
-
-		for i := range fecPkts {
-			hdr := fecPkts[i].Header
-			if _, ferr := writer.Write(&hdr, fecPkts[i].Payload, attributes); ferr == nil {
-				fi.ctrl.fecSent.Add(1)
-			} else {
-				st.mu.Lock()
-				st.errLogCount++
-				ec := st.errLogCount
-				st.mu.Unlock()
-				if ec <= 3 {
-					log.Printf("[flexfec] write error: %v", ferr)
-				}
-			}
-		}
-		return n, nil
-	})
-}
-
-func (fi *adaptiveFlexFECInterceptor) UnbindLocalStream(info *interceptor.StreamInfo) {
-	if info == nil {
-		return
-	}
-	fi.mu.Lock()
-	delete(fi.streams, info.SSRC)
-	fi.mu.Unlock()
-}
-
-type viewerCongestionReport struct {
-	Type        string  `json:"t"`
-	Target      string  `json:"target"`
-	LossPct     float64 `json:"lossPct"`
-	FreezeDelta int     `json:"freezeDelta"`
-	NackDelta   int     `json:"nackDelta"`
-	FPS         int     `json:"fps"`
-	RttMs       int     `json:"rttMs,omitempty"`
-	JbMs        int     `json:"jbMs,omitempty"`
-}
-
-// viewerCongestionMonitor aggregates downstream congestion feedback sent by remote web viewers
-// over LiveKit DataChannel so TachanShare reacts even when publisher->SFU uplink has 0% loss
-// but SFU->viewer downlink is saturated (e.g. cross-ocean 30M VPS bottleneck).
-type viewerCongestionMonitor struct {
-	mu     sync.Mutex
-	byPeer map[string]viewerCongestionReport
-}
-
-func (m *viewerCongestionMonitor) record(senderID string, r viewerCongestionReport) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.byPeer == nil {
-		m.byPeer = make(map[string]viewerCongestionReport)
-	}
-	if senderID == "" {
-		senderID = "_anon"
-	}
-	cur := m.byPeer[senderID]
-	if r.LossPct > cur.LossPct {
-		cur.LossPct = r.LossPct
-	}
-	if r.FreezeDelta > cur.FreezeDelta {
-		cur.FreezeDelta = r.FreezeDelta
-	}
-	if r.NackDelta > cur.NackDelta {
-		cur.NackDelta = r.NackDelta
-	}
-	m.byPeer[senderID] = cur
-}
-
-func (m *viewerCongestionMonitor) snapshotAndReset() (reports int, maxLoss float64, maxFreezes int, maxNack int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	reports = len(m.byPeer)
-	for _, r := range m.byPeer {
-		if r.LossPct > maxLoss {
-			maxLoss = r.LossPct
-		}
-		if r.FreezeDelta > maxFreezes {
-			maxFreezes = r.FreezeDelta
-		}
-		if r.NackDelta > maxNack {
-			maxNack = r.NackDelta
-		}
-	}
-	clear(m.byPeer)
-	return
 }
 
 func streamH265(ctx context.Context, r io.Reader, track *lksdk.LocalTrack, pll *rtpPllClock, frameCounter, byteCounter *int64) error {
@@ -1376,9 +1164,10 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 	congMon := &rtcpCongestionMonitor{}
 	rxMon := &viewerCongestionMonitor{}
 	fecCtrl := &adaptiveFlexFECController{}
-	// Warm up with 10% FlexFEC-03 for first 6s to protect initial IDR, then drop to 0% on clean links.
-	fecCtrl.setRatio(10, 1)
-	fecHoldUntil := time.Now().Add(6 * time.Second)
+	// Discord-style FlexFEC-03: protect startup IDRs at 20% interleaved, keep delta frames at 0%.
+	fecCtrl.setKeyRatio(10, 2)
+	fecCtrl.setDeltaRatio(0, 0)
+	fecHoldUntil := time.Now().Add(8 * time.Second)
 	var (
 		gccTargetKbps   atomic.Int64
 		gccSmoothKbps   atomic.Int64
@@ -2035,7 +1824,8 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 		return desired, reason
 	}
 
-	fecHoldUntil = time.Now().Add(6 * time.Second)
+	fecHoldUntil = time.Now().Add(8 * time.Second)
+	deltaFecHoldUntil := time.Time{}
 	gccTk := time.NewTicker(500 * time.Millisecond)
 	defer gccTk.Stop()
 	tk := time.NewTicker(2 * time.Second)
@@ -2143,7 +1933,7 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 				ceilingExpiresAt = time.Time{}
 				cooldownUntil = time.Now().Add(4 * time.Second)
 				congMon.snapshotAndReset()
-				rxMon.snapshotAndReset()
+				rxMon.snapshotAndReset(0)
 				if onlyBitrateChanged && applyLiveBitrateKbps(userTargetKbps, "") {
 					appliedKbps = userTargetKbps
 					lastGccApplyAt = time.Now()
@@ -2219,9 +2009,10 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			atomic.StoreInt64(&state.fps, df)
 			atomic.StoreInt64(&state.kbps, db)
 
+			totalViewers := countRemoteViewers(room, curCfg.OwnerIdentity)
 			nackPkts, pliCount, maxFracLost := congMon.snapshotAndReset()
-			rxReports, rxMaxLoss, rxFreezes, rxMaxNack := rxMon.snapshotAndReset()
-			fecSentPkts := fecCtrl.snapshotSent()
+			rxReports, rxMaxLoss, rxFreezes, rxMaxNack, rxOutlier := rxMon.snapshotAndReset(totalViewers)
+			fecSentPkts, _, _ := fecCtrl.snapshotSent()
 			sentPkts := deltaBytes / 1150
 			if sentPkts < 1 {
 				sentPkts = 1
@@ -2232,17 +2023,26 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			recentUpNackPct = recentUpNackPct*0.4 + nackPct*0.6
 
 			now := time.Now()
-			if lossPct >= 4.0 || recentUpLossPct >= 3.5 || recentUpNackPct >= 6.0 {
-				fecCtrl.setRatio(8, 2)
+			// Keyframe FlexFEC (Discord-style: lightweight IDR protection, tight <=12 packet blocks)
+			if lossPct >= 4.0 || recentUpLossPct >= 3.5 {
+				fecCtrl.setKeyRatio(8, 2)
+				fecHoldUntil = now.Add(25 * time.Second)
+			} else if lossPct >= 1.0 || recentUpLossPct >= 1.0 || recentUpNackPct >= 2.5 {
+				fecCtrl.setKeyRatio(10, 2)
 				fecHoldUntil = now.Add(30 * time.Second)
-			} else if lossPct >= 1.5 || recentUpLossPct >= 1.2 || recentUpNackPct >= 2.5 {
-				fecCtrl.setRatio(10, 2)
-				fecHoldUntil = now.Add(35 * time.Second)
-			} else if lossPct >= 0.3 || nackPkts >= 5 || recentUpLossPct >= 0.3 || recentUpNackPct >= 0.8 {
-				fecCtrl.setRatio(10, 1)
-				fecHoldUntil = now.Add(45 * time.Second)
 			} else if now.After(fecHoldUntil) {
-				fecCtrl.setRatio(0, 0)
+				fecCtrl.setKeyRatio(10, 1)
+			}
+
+			// Delta-frame FlexFEC (strictly gated on sustained real uplink loss; never triggered by benign ECMP NACKs)
+			if recentUpLossPct >= 5.0 && lossPct >= 3.0 {
+				fecCtrl.setDeltaRatio(10, 2)
+				deltaFecHoldUntil = now.Add(15 * time.Second)
+			} else if recentUpLossPct >= 2.5 && lossPct >= 1.5 {
+				fecCtrl.setDeltaRatio(12, 1)
+				deltaFecHoldUntil = now.Add(12 * time.Second)
+			} else if now.After(deltaFecHoldUntil) {
+				fecCtrl.setDeltaRatio(0, 0)
 			}
 			if now.After(cooldownUntil) {
 				upSevere := (lossPct >= 3.5 && sentPkts >= 60) ||
@@ -2486,18 +2286,23 @@ func runShare(ctx context.Context, cfg ShareConfig, state *SessionState) error {
 			}
 			fecTag := ""
 			if fecCtrl.bound.Load() {
-				pct := fecCtrl.currentPct()
+				kPct := fecCtrl.keyPct()
+				dPct := fecCtrl.deltaPct()
 				if fecSentPkts > 0 {
-					fecTag = fmt.Sprintf(" fec=%d%%(+%dp)", pct, fecSentPkts)
+					fecTag = fmt.Sprintf(" fec=K%d%%/D%d%%(+%dp)", kPct, dPct, fecSentPkts)
 				} else {
-					fecTag = fmt.Sprintf(" fec=%d%%", pct)
+					fecTag = fmt.Sprintf(" fec=K%d%%/D%d%%", kPct, dPct)
 				}
 			}
+			outlierTag := ""
+			if rxOutlier {
+				outlierTag = " outlier"
+			}
 			if nackPkts > 0 || maxFracLost > 0 || pliCount > 0 || rxReports > 0 || gccActive.Load() || fecTag != "" {
-				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%s gcc=%s rxCap=%s gop=%dms%s) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d loss=%.1f%% frz=%d) | %s",
+				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps (cap=%s gcc=%s rxCap=%s gop=%dms%s) | nack=%d(%.1f%%) loss=%.1f%% pli=%d rx(rep=%d/%d loss=%.1f%% frz=%d%s) | %s",
 					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0,
 					formatBitrateTag(appliedKbps), gccTag, formatBitrateTag(rxCapKbps), gopMs, fecTag,
-					nackPkts, nackPct, lossPct, pliCount, rxReports, rxMaxLoss, rxFreezes, curEncLabel)
+					nackPkts, nackPct, lossPct, pliCount, rxReports, totalViewers, rxMaxLoss, rxFreezes, outlierTag, curEncLabel)
 			} else {
 				log.Printf("[LIVE] %dx%d %s | %d fps | %.2f Mbps | %s",
 					curWidth, curHeight, strings.ToUpper(curCodec), df, float64(db)/1000.0, curEncLabel)
